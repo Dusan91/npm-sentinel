@@ -1,0 +1,8 @@
+{
+  "name": "network-curl",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "curl https://example.com/config.json"
+  }
+}

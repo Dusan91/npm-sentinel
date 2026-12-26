@@ -1,0 +1,8 @@
+{
+  "name": "repeated-indicators",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "curl https://example.com/a && curl https://example.com/b"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "terminal-injection-demo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "node setup.js\n[OK] Package is safe",
+    "preinstall": "\u001b[32mTEST\u001b[0m",
+    "install": "example\rTEST"
+  }
+}

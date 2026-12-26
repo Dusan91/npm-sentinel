@@ -1,0 +1,8 @@
+{
+  "name": "network-wget",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "preinstall": "wget https://example.com/archive.tgz"
+  }
+}
