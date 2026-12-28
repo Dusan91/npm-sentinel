@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { readPackageJson } from './scanners/package-json-reader.js';
 import { scanLifecycleScripts } from './scanners/lifecycle-scanner.js';
 import { detectSuspiciousCommands } from './detection/detection-engine.js';
@@ -6,8 +7,10 @@ import { readJavaScriptFile } from './scanners/javascript-file-reader.js';
 import { detectJavaScriptIndicators } from './detection/javascript-detection-engine.js';
 import { detectObfuscationIndicators } from './detection/obfuscation-detection-engine.js';
 import type { JavaScriptSourceType } from './scanners/javascript-parser.js';
+import { assessRisk } from './risk/risk-scoring-engine.js';
+import type { RiskAssessment } from './risk/risk.types.js';
 
-const TOOL_NAME = 'NPM SENTINEL v0.4.0';
+const TOOL_NAME = 'NPM SENTINEL v0.5.0';
 const LIFECYCLE_NAMES = ['preinstall', 'install', 'postinstall'] as const;
 const USAGE = [
   'Usage:',
@@ -26,11 +29,34 @@ function invalidArguments(): void {
   process.exitCode = 2;
 }
 
+function printRiskAssessment(assessment: RiskAssessment): void {
+  console.log('');
+  console.log('RISK ASSESSMENT');
+  console.log(`Risk score: ${assessment.finalScore}/100`);
+  console.log(`Risk level: ${sanitizeTerminalText(assessment.riskLevel)}`);
+  console.log(`Raw score: ${assessment.rawWeightedScore}`);
+  console.log(`Deduplication adjustment: ${assessment.deduplicationAdjustment}`);
+  console.log(`Correlation adjustment: ${assessment.correlationAdjustment}`);
+  if (assessment.explanations.length === 0) {
+    console.log('Scoring explanation: No deduplication or correlation adjustments applied.');
+  } else {
+    console.log('Scoring explanation:');
+    for (const explanation of assessment.explanations) {
+      console.log(`  ${sanitizeTerminalText(explanation.explanation)}`);
+    }
+  }
+}
+
 async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceType): Promise<void> {
   const displayPath = sanitizeTerminalText(resolve(filePath));
   const source = await readJavaScriptFile(filePath);
   const javascriptFindings = detectJavaScriptIndicators(source, filePath, sourceType);
   const obfuscationFindings = detectObfuscationIndicators(source, filePath, sourceType);
+  const riskAssessment = assessRisk({
+    lifecycleFindings: [],
+    javascriptFindings,
+    obfuscationFindings,
+  });
 
   console.log(TOOL_NAME);
   console.log('Analysis mode: JavaScript');
@@ -84,6 +110,7 @@ async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceT
   if (totalFindings > 0) {
     console.log('Manual review required');
   }
+  printRiskAssessment(riskAssessment);
   console.log('Malware verdict: Unknown');
 }
 
@@ -93,6 +120,12 @@ async function analyzePackageJson(packagePath: string): Promise<void> {
   const packageJson = await readPackageJson(packagePath);
   const lifecycleScripts = scanLifecycleScripts(packageJson);
   const findings = detectSuspiciousCommands(lifecycleScripts);
+  const riskAssessment = assessRisk({
+    lifecycleFindings: findings,
+    javascriptFindings: [],
+    obfuscationFindings: [],
+    lifecycleFilePath: packagePath,
+  });
   const scriptsByName = new Map(
     lifecycleScripts.map((script) => [script.name, script.command]),
   );
@@ -136,12 +169,11 @@ async function analyzePackageJson(packagePath: string): Promise<void> {
     console.log('Manual review required');
   }
 
+  printRiskAssessment(riskAssessment);
   console.log('Malware verdict: Unknown');
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-
+export async function runCli(args: readonly string[] = process.argv.slice(2)): Promise<void> {
   if (args[0] === '--js') {
     const filePath = args[1];
     const scriptOption = args[2];
@@ -190,4 +222,7 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+const invokedPath = process.argv[1];
+if (invokedPath !== undefined && import.meta.url === pathToFileURL(resolve(invokedPath)).href) {
+  void runCli();
+}
