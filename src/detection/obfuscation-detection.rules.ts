@@ -4,9 +4,13 @@ import type {
   ObfuscationDetectionContext,
   ObfuscationDetectionRule,
 } from './obfuscation-detection.types.js';
+import type { ObfuscationWorkBudget } from './obfuscation-work-budget.js';
+import type { ConcatenationAnalyzer } from './concatenation-analyzer.js';
 
 export const MIN_HEX_ESCAPE_COUNT = 3;
 export const MIN_UNICODE_ESCAPE_COUNT = 3;
+export const MIN_STRING_CONCATENATION_FRAGMENTS = 5;
+export const MAX_CONCATENATION_NODES = 10_000;
 
 function isHexadecimalDigit(character: string | undefined): boolean {
   return character !== undefined && /^[0-9A-Fa-f]$/.test(character);
@@ -136,8 +140,9 @@ function isBase64EncodingLiteral(value: unknown): boolean {
     value.value.toLowerCase() === 'base64';
 }
 
-function isBase64BufferFromCall(node: Node): boolean {
-  if (node.type !== 'CallExpression' || !('callee' in node)) {
+function isBase64BufferFromCall(node: unknown): boolean {
+  if (typeof node !== 'object' || node === null || !('type' in node) ||
+    node.type !== 'CallExpression' || !('callee' in node)) {
     return false;
   }
 
@@ -161,13 +166,112 @@ function isBase64BufferFromCall(node: Node): boolean {
   return isBase64EncodingLiteral(encodingArgument);
 }
 
-function isAtobCall(node: Node): boolean {
-  if (node.type !== 'CallExpression' || !('callee' in node) || !('arguments' in node)) {
+function isAtobCall(node: unknown): boolean {
+  if (typeof node !== 'object' || node === null || !('type' in node) ||
+    node.type !== 'CallExpression' || !('callee' in node) || !('arguments' in node)) {
     return false;
   }
 
   return isIdentifierNamed(node.callee, 'atob') &&
     Array.isArray(node.arguments) && node.arguments.length >= 1;
+}
+
+function isFromCharCodeCall(node: Node): boolean {
+  if (node.type !== 'CallExpression' || !('callee' in node) || !('arguments' in node)) {
+    return false;
+  }
+
+  const callee = node.callee;
+  if (typeof callee !== 'object' || callee === null ||
+    !('type' in callee) || callee.type !== 'MemberExpression' ||
+    !('object' in callee) || !isIdentifierNamed(callee.object, 'String') ||
+    !('computed' in callee) || typeof callee.computed !== 'boolean' ||
+    !('property' in callee) || !Array.isArray(node.arguments) || node.arguments.length < 1) {
+    return false;
+  }
+
+  return callee.computed
+    ? isStringLiteral(callee.property, 'fromCharCode')
+    : isIdentifierNamed(callee.property, 'fromCharCode');
+}
+
+function countStringConcatenationFragments(
+  node: Node,
+  workBudget?: ObfuscationWorkBudget,
+): number | null {
+  const stack: unknown[] = [node];
+  const seen = new WeakSet<object>();
+  let inspectedNodeCount = 0;
+  let fragmentCount = 0;
+
+  while (stack.length > 0) {
+    workBudget?.consume(1);
+    const current: unknown = stack.pop();
+    inspectedNodeCount += 1;
+    if (inspectedNodeCount > MAX_CONCATENATION_NODES ||
+      typeof current !== 'object' || current === null || seen.has(current)) {
+      return null;
+    }
+
+    seen.add(current);
+    if (!('type' in current)) {
+      return null;
+    }
+
+    if (current.type === 'BinaryExpression') {
+      if (!('operator' in current) || current.operator !== '+' ||
+        !('left' in current) || !('right' in current)) {
+        return null;
+      }
+
+      stack.push(current.right, current.left);
+      continue;
+    }
+
+    if (current.type === 'Literal' && 'value' in current && typeof current.value === 'string') {
+      fragmentCount += 1;
+      continue;
+    }
+
+    return null;
+  }
+
+  return fragmentCount;
+}
+
+function hasEnoughStringConcatenationFragments(
+  node: Node,
+  context: ObfuscationDetectionContext,
+): number | null {
+  const analyzer: ConcatenationAnalyzer | undefined = context.concatenationAnalyzer;
+  if (analyzer === undefined) {
+    return countStringConcatenationFragments(node, context.workBudget);
+  }
+
+  const analysis = analyzer.analyze(node);
+  if (!analysis.isValidStringConcatenation || analysis.nodeCount > MAX_CONCATENATION_NODES) {
+    return null;
+  }
+
+  return analysis.fragmentCount;
+}
+
+function hasDirectBase64DecodeArgument(node: Node): boolean {
+  if (node.type === 'CallExpression' && 'callee' in node && 'arguments' in node &&
+    isIdentifierNamed(node.callee, 'eval') && Array.isArray(node.arguments) &&
+    node.arguments.length >= 1) {
+    const firstArgument: unknown = node.arguments[0];
+    return isBase64BufferFromCall(firstArgument) || isAtobCall(firstArgument);
+  }
+
+  if (node.type === 'NewExpression' && 'callee' in node && 'arguments' in node &&
+    isIdentifierNamed(node.callee, 'Function') && Array.isArray(node.arguments) &&
+    node.arguments.length >= 1) {
+    const bodyArgument: unknown = node.arguments[node.arguments.length - 1];
+    return isBase64BufferFromCall(bodyArgument) || isAtobCall(bodyArgument);
+  }
+
+  return false;
 }
 
 const potentialBase64StringRule: ObfuscationDetectionRule = {
@@ -298,10 +402,75 @@ const potentialBase64DecodingOperationRule: ObfuscationDetectionRule = {
   },
 };
 
+const potentialCharacterCodeObfuscationRule: ObfuscationDetectionRule = {
+  id: 'OBF-006',
+  name: 'Potential character code obfuscation',
+  description: 'JavaScript contains a potential character code obfuscation operation using String.fromCharCode.',
+  category: 'obfuscation',
+  severity: 'low',
+  match: (context: ObfuscationDetectionContext) => {
+    const { node, source } = context;
+    if (!isFromCharCodeCall(node)) {
+      return null;
+    }
+
+    return {
+      matchedSource: source.slice(node.start, node.end),
+      evidence: 'Potential character code obfuscation operation: String.fromCharCode().',
+    };
+  },
+};
+
+const potentialExcessiveStringConcatenationRule: ObfuscationDetectionRule = {
+  id: 'OBF-007',
+  name: 'Potential excessive string concatenation',
+  description: 'JavaScript contains a concatenation expression with multiple string literal fragments.',
+  category: 'obfuscation',
+  severity: 'medium',
+  match: (context: ObfuscationDetectionContext) => {
+    const { node, source } = context;
+    if (node.type !== 'BinaryExpression' || !('operator' in node) || node.operator !== '+') {
+      return null;
+    }
+
+    const fragmentCount = hasEnoughStringConcatenationFragments(node, context);
+    if (fragmentCount === null || fragmentCount < MIN_STRING_CONCATENATION_FRAGMENTS) {
+      return null;
+    }
+
+    return {
+      matchedSource: source.slice(node.start, node.end),
+      evidence: `String concatenation fragments detected: ${fragmentCount}.`,
+    };
+  },
+};
+
+const potentialEncodedContentExecutionRule: ObfuscationDetectionRule = {
+  id: 'OBF-008',
+  name: 'Potential encoded content execution',
+  description: 'JavaScript contains a direct syntactic relationship between a potential Base64 decoding operation and dynamic code execution.',
+  category: 'obfuscation',
+  severity: 'high',
+  match: (context: ObfuscationDetectionContext) => {
+    const { node, source } = context;
+    if (!hasDirectBase64DecodeArgument(node)) {
+      return null;
+    }
+
+    return {
+      matchedSource: source.slice(node.start, node.end),
+      evidence: 'Potential Base64 decoding operation directly associated with dynamic code execution.',
+    };
+  },
+};
+
 export const OBFUSCATION_DETECTION_RULES: readonly ObfuscationDetectionRule[] = [
   potentialBase64StringRule,
   potentialHexEscapeObfuscationRule,
   potentialUnicodeEscapeObfuscationRule,
   potentialLargeBase64StringRule,
   potentialBase64DecodingOperationRule,
+  potentialCharacterCodeObfuscationRule,
+  potentialExcessiveStringConcatenationRule,
+  potentialEncodedContentExecutionRule,
 ];

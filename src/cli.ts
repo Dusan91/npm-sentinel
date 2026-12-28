@@ -4,9 +4,10 @@ import { scanLifecycleScripts } from './scanners/lifecycle-scanner.js';
 import { detectSuspiciousCommands } from './detection/detection-engine.js';
 import { readJavaScriptFile } from './scanners/javascript-file-reader.js';
 import { detectJavaScriptIndicators } from './detection/javascript-detection-engine.js';
+import { detectObfuscationIndicators } from './detection/obfuscation-detection-engine.js';
 import type { JavaScriptSourceType } from './scanners/javascript-parser.js';
 
-const TOOL_NAME = 'NPM SENTINEL v0.3.0';
+const TOOL_NAME = 'NPM SENTINEL v0.4.0';
 const LIFECYCLE_NAMES = ['preinstall', 'install', 'postinstall'] as const;
 const USAGE = [
   'Usage:',
@@ -28,7 +29,8 @@ function invalidArguments(): void {
 async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceType): Promise<void> {
   const displayPath = sanitizeTerminalText(resolve(filePath));
   const source = await readJavaScriptFile(filePath);
-  const findings = detectJavaScriptIndicators(source, filePath, sourceType);
+  const javascriptFindings = detectJavaScriptIndicators(source, filePath, sourceType);
+  const obfuscationFindings = detectObfuscationIndicators(source, filePath, sourceType);
 
   console.log(TOOL_NAME);
   console.log('Analysis mode: JavaScript');
@@ -37,10 +39,10 @@ async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceT
   console.log('');
   console.log('JAVASCRIPT SECURITY FINDINGS');
 
-  if (findings.length === 0) {
+  if (javascriptFindings.length === 0) {
     console.log('No matching JavaScript security indicators found');
   } else {
-    for (const finding of findings) {
+    for (const finding of javascriptFindings) {
       console.log(`Severity: ${sanitizeTerminalText(finding.severity.toUpperCase())}`);
       console.log(`Rule ID: ${sanitizeTerminalText(finding.ruleId)}`);
       console.log(`Name: ${sanitizeTerminalText(finding.name)}`);
@@ -52,10 +54,36 @@ async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceT
       console.log(`Column: ${finding.location.column}`);
       console.log(`Matched source: ${sanitizeTerminalText(finding.matchedSource)}`);
     }
-    console.log('Manual review required');
   }
 
-  console.log(`Total JavaScript security findings: ${findings.length}`);
+  console.log(`Total JavaScript security findings: ${javascriptFindings.length}`);
+  console.log('');
+  console.log('OBFUSCATION SECURITY FINDINGS');
+
+  if (obfuscationFindings.length === 0) {
+    console.log('No matching obfuscation security indicators found');
+  } else {
+    for (const finding of obfuscationFindings) {
+      console.log(`Severity: ${sanitizeTerminalText(finding.severity.toUpperCase())}`);
+      console.log(`Rule ID: ${sanitizeTerminalText(finding.ruleId)}`);
+      console.log(`Name: ${sanitizeTerminalText(finding.name)}`);
+      console.log(`Description: ${sanitizeTerminalText(finding.description)}`);
+      console.log(`Category: ${sanitizeTerminalText(finding.category)}`);
+      console.log(`File path: ${sanitizeTerminalText(finding.filePath)}`);
+      console.log(`Node type: ${sanitizeTerminalText(finding.nodeType)}`);
+      console.log(`Line: ${finding.location.line}`);
+      console.log(`Column: ${finding.location.column}`);
+      console.log(`Matched source: ${sanitizeTerminalText(finding.matchedSource)}`);
+      console.log(`Evidence: ${sanitizeTerminalText(finding.evidence)}`);
+    }
+  }
+
+  const totalFindings = javascriptFindings.length + obfuscationFindings.length;
+  console.log(`Total obfuscation security findings: ${obfuscationFindings.length}`);
+  console.log(`Total security findings: ${totalFindings}`);
+  if (totalFindings > 0) {
+    console.log('Manual review required');
+  }
   console.log('Malware verdict: Unknown');
 }
 
