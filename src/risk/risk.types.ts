@@ -1,6 +1,7 @@
 import type { SecurityFinding, Severity } from '../detection/detection.types.js';
 import type { JavaScriptSecurityFinding } from '../detection/javascript-detection.types.js';
 import type { ObfuscationSecurityFinding } from '../detection/obfuscation-detection.types.js';
+import type { DependencySecurityFinding, DependencyType } from '../dependencies/dependency.types.js';
 
 export type RiskRuleId =
   | 'NPM-001'
@@ -14,9 +15,17 @@ export type RiskRuleId =
   | 'OBF-005'
   | 'OBF-006'
   | 'OBF-007'
-  | 'OBF-008';
+  | 'OBF-008'
+  | 'DEP-001'
+  | 'DEP-002'
+  | 'DEP-003'
+  | 'DEP-004'
+  | 'DEP-005'
+  | 'DEP-006'
+  | 'DEP-007'
+  | 'DEP-008';
 
-export type RiskFindingOrigin = 'lifecycle' | 'javascript' | 'obfuscation';
+export type RiskFindingOrigin = 'lifecycle' | 'javascript' | 'obfuscation' | 'dependency';
 
 export type RiskCategory =
   | 'network'
@@ -26,7 +35,8 @@ export type RiskCategory =
   | 'environment'
   | 'sensitive-files'
   | 'filesystem'
-  | 'obfuscation';
+  | 'obfuscation'
+  | 'dependency';
 
 export type RiskLevel = 'NONE' | 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
@@ -50,12 +60,20 @@ export interface RiskFinding {
   readonly command?: string;
   readonly matchedText?: string;
   readonly evidence?: string;
+  readonly sourceIdentity?: string;
+  readonly dependencyName?: string;
+  readonly dependencySpecifier?: string;
+  readonly dependencyType?: DependencyType;
+  readonly installedPath?: string;
+  readonly resolved?: string;
+  readonly relatedReference?: string;
 }
 
 export interface RiskAssessmentInput {
   readonly lifecycleFindings: readonly SecurityFinding[];
   readonly javascriptFindings: readonly JavaScriptSecurityFinding[];
   readonly obfuscationFindings: readonly ObfuscationSecurityFinding[];
+  readonly dependencyFindings?: readonly DependencySecurityFinding[];
   /** Package file path supplied by the caller when lifecycle findings have one. */
   readonly lifecycleFilePath?: string;
 }

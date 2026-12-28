@@ -1,0 +1,8 @@
+{
+  "name": "synthetic-graph",
+  "dependencies": {
+    "app": "1.0.0",
+    "shared": "1.0.0",
+    "missing": "1.0.0"
+  }
+}

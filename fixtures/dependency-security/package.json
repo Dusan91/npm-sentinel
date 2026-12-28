@@ -1,0 +1,25 @@
+{
+  "name": "npm-sentinel-synthetic-dependency-fixture",
+  "version": "1.0.0",
+  "dependencies": {
+    "react": "18.2.0",
+    "lodash": "*",
+    "express": "next",
+    "axios": "git+https://github.com/axios/axios.git#v1.0.0",
+    "archive-demo": "https://downloads.example.test/archive-demo.tgz",
+    "local-demo": "file:../local-demo",
+    "reac": "^1.0.0",
+    "__proto__": "*",
+    "constructor": "1.0.0",
+    "prototype": "1.0.0"
+  },
+  "devDependencies": {
+    "react": "^18.3.0"
+  },
+  "peerDependencies": {
+    "@example/widget": ">=0.0.0"
+  },
+  "optionalDependencies": {
+    "optional-demo": "~1.0.0"
+  }
+}

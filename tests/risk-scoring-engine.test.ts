@@ -165,6 +165,14 @@ describe('risk weights and classification', () => {
       'OBF-006': 5,
       'OBF-007': 15,
       'OBF-008': 40,
+      'DEP-001': 5,
+      'DEP-002': 5,
+      'DEP-003': 10,
+      'DEP-004': 15,
+      'DEP-005': 5,
+      'DEP-006': 20,
+      'DEP-007': 5,
+      'DEP-008': 20,
     });
     expect(Object.isFrozen(RISK_WEIGHTS)).toBe(true);
   });
@@ -636,7 +644,7 @@ describe('risk assessment CLI integration', () => {
     writeFileSync(packagePath, JSON.stringify({ scripts: { postinstall: command } }));
     const result = await captureCli([packagePath]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('NPM SENTINEL v0.5.0');
+    expect(result.stdout).toContain('NPM SENTINEL v0.6.0');
     expect(result.stdout).toContain('SECURITY FINDINGS');
     expect(result.stdout).toContain('RISK ASSESSMENT');
     expect(result.stdout).toContain('Risk score: 15/100');
@@ -650,7 +658,7 @@ describe('risk assessment CLI integration', () => {
     writeFileSync(sourcePath, "eval(atob('inert'));\n");
     const result = await captureCli(['--js', sourcePath]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('NPM SENTINEL v0.5.0');
+    expect(result.stdout).toContain('NPM SENTINEL v0.6.0');
     expect(result.stdout).toContain('JAVASCRIPT SECURITY FINDINGS');
     expect(result.stdout).toContain('OBFUSCATION SECURITY FINDINGS');
     expect(result.stdout).toContain('RISK ASSESSMENT');

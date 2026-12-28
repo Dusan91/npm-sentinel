@@ -14,6 +14,14 @@ export const RISK_WEIGHTS: Readonly<Record<RiskRuleId, number>> = Object.freeze(
   'OBF-006': 5,
   'OBF-007': 15,
   'OBF-008': 40,
+  'DEP-001': 5,
+  'DEP-002': 5,
+  'DEP-003': 10,
+  'DEP-004': 15,
+  'DEP-005': 5,
+  'DEP-006': 20,
+  'DEP-007': 5,
+  'DEP-008': 20,
 });
 
 // Covers the current upper bound of 200,000 JavaScript, 10,000 obfuscation,

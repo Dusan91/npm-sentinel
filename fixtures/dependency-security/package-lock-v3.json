@@ -1,0 +1,53 @@
+{
+  "name": "npm-sentinel-synthetic-dependency-fixture",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "npm-sentinel-synthetic-dependency-fixture",
+      "version": "1.0.0"
+    },
+    "node_modules/react": {
+      "version": "18.2.0",
+      "resolved": "https://registry.npmjs.org/react/-/react-18.2.0.tgz",
+      "integrity": "sha512-synthetic"
+    },
+    "node_modules/lodash": {
+      "version": "4.17.21",
+      "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"
+    },
+    "node_modules/express": {
+      "version": "4.18.0",
+      "resolved": "https://registry.npmjs.org/express/-/express-4.18.0.tgz",
+      "integrity": "sha512-synthetic"
+    },
+    "node_modules/axios": {
+      "version": "1.0.0",
+      "resolved": "git+https://github.com/axios/axios.git#v1.0.0"
+    },
+    "node_modules/archive-demo": {
+      "version": "1.0.0",
+      "resolved": "https://user:password@registry.npmjs.org.evil.test/archive-demo.tgz"
+    },
+    "node_modules/local-demo": {
+      "resolved": "../local-demo",
+      "link": true
+    },
+    "node_modules/reac": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/reac/-/reac-1.0.0.tgz",
+      "integrity": "sha512-synthetic"
+    },
+    "node_modules/__proto__": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/prototype-test/-/prototype-test-1.0.0.tgz",
+      "integrity": "sha512-synthetic"
+    },
+    "node_modules/constructor": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/constructor/-/constructor-1.0.0.tgz",
+      "integrity": "sha512-synthetic"
+    }
+  }
+}

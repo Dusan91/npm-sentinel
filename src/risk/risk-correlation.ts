@@ -58,6 +58,13 @@ function findingIdentity(finding: RiskFinding & { readonly filePath: string }): 
     finding.command ?? null,
     finding.matchedText ?? null,
     finding.evidence ?? null,
+    finding.sourceIdentity ?? null,
+    finding.dependencyName ?? null,
+    finding.dependencySpecifier ?? null,
+    finding.dependencyType ?? null,
+    finding.installedPath ?? null,
+    finding.resolved ?? null,
+    finding.relatedReference ?? null,
   ]);
 }
 

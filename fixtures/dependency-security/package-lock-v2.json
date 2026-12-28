@@ -1,0 +1,20 @@
+{
+  "name": "synthetic-lock-v2",
+  "version": "1.0.0",
+  "lockfileVersion": 2,
+  "requires": true,
+  "packages": {
+    "": { "name": "synthetic-lock-v2", "version": "1.0.0" },
+    "node_modules/example": {
+      "version": "1.2.3",
+      "resolved": "https://registry.npmjs.org/example/-/example-1.2.3.tgz",
+      "integrity": "sha512-synthetic",
+      "peerDependencies": { "host": "^1.0.0" },
+      "dev": true,
+      "optional": false
+    }
+  },
+  "dependencies": {
+    "example": { "version": "1.2.3", "integrity": "legacy representation ignored" }
+  }
+}

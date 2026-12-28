@@ -11,6 +11,7 @@ import {
   RISK_WEIGHTS,
 } from './risk.weights.js';
 import type { Severity } from '../detection/detection.types.js';
+import type { DependencyType } from '../dependencies/dependency.types.js';
 
 const SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
 const CATEGORIES = new Set([
@@ -22,8 +23,10 @@ const CATEGORIES = new Set([
   'sensitive-files',
   'filesystem',
   'obfuscation',
+  'dependency',
 ]);
 const LIFECYCLE_NAMES = new Set(['preinstall', 'install', 'postinstall']);
+const DEPENDENCY_TYPES = new Set(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']);
 const RULE_ORIGINS: Readonly<Record<string, RiskFindingOrigin>> = Object.freeze({
   'NPM-001': 'lifecycle',
   'NPM-002': 'lifecycle',
@@ -37,12 +40,21 @@ const RULE_ORIGINS: Readonly<Record<string, RiskFindingOrigin>> = Object.freeze(
   'OBF-006': 'obfuscation',
   'OBF-007': 'obfuscation',
   'OBF-008': 'obfuscation',
+  'DEP-001': 'dependency',
+  'DEP-002': 'dependency',
+  'DEP-003': 'dependency',
+  'DEP-004': 'dependency',
+  'DEP-005': 'dependency',
+  'DEP-006': 'dependency',
+  'DEP-007': 'dependency',
+  'DEP-008': 'dependency',
 });
 
 interface RiskInputBuckets {
   readonly lifecycleFindings: readonly unknown[];
   readonly javascriptFindings: readonly unknown[];
   readonly obfuscationFindings: readonly unknown[];
+  readonly dependencyFindings: readonly unknown[];
   readonly lifecycleFilePath?: string;
 }
 
@@ -180,6 +192,10 @@ function isLifecycleName(value: string): value is NonNullable<RiskFinding['lifec
   return LIFECYCLE_NAMES.has(value);
 }
 
+function isDependencyType(value: string): value is DependencyType {
+  return DEPENDENCY_TYPES.has(value);
+}
+
 function requireLocation(value: unknown): RiskSourceLocation {
   const record = requireRecordShape(value, LOCATION_KEYS, [], 'Risk finding source location');
   const line = readOwnDataProperty(record, 'line', 'Risk finding source location');
@@ -194,7 +210,7 @@ function requireInputBuckets(value: unknown): RiskInputBuckets {
   const record = requireRecordShape(
     value,
     [],
-    ['lifecycleFindings', 'javascriptFindings', 'obfuscationFindings', 'lifecycleFilePath'],
+    ['lifecycleFindings', 'javascriptFindings', 'obfuscationFindings', 'dependencyFindings', 'lifecycleFilePath'],
     'Risk assessment input',
   );
   if (
@@ -207,15 +223,25 @@ function requireInputBuckets(value: unknown): RiskInputBuckets {
   const lifecycleArray = readOwnDataProperty(record, 'lifecycleFindings', 'Risk assessment input');
   const javascriptArray = readOwnDataProperty(record, 'javascriptFindings', 'Risk assessment input');
   const obfuscationArray = readOwnDataProperty(record, 'obfuscationFindings', 'Risk assessment input');
+  const dependencyDescriptor = Object.getOwnPropertyDescriptor(record, 'dependencyFindings');
+  let dependencyArray: unknown = [];
+  if (dependencyDescriptor !== undefined) {
+    if (!Object.prototype.hasOwnProperty.call(dependencyDescriptor, 'value')) {
+      throw new Error('Risk assessment input property dependencyFindings must be a data property.');
+    }
+    dependencyArray = dependencyDescriptor.value;
+  }
   const lifecycleLength = readDenseArrayLength(lifecycleArray, 'Risk lifecycle findings');
   const javascriptLength = readDenseArrayLength(javascriptArray, 'Risk JavaScript findings');
   const obfuscationLength = readDenseArrayLength(obfuscationArray, 'Risk obfuscation findings');
-  if (lifecycleLength + javascriptLength + obfuscationLength > MAX_RISK_FINDINGS) {
+  const dependencyLength = readDenseArrayLength(dependencyArray, 'Risk dependency findings');
+  if (lifecycleLength + javascriptLength + obfuscationLength + dependencyLength > MAX_RISK_FINDINGS) {
     throw new Error(`Risk finding count exceeds the maximum of ${MAX_RISK_FINDINGS}.`);
   }
   const lifecycleView = readDenseArray(lifecycleArray, lifecycleLength, 'Risk lifecycle findings');
   const javascriptView = readDenseArray(javascriptArray, javascriptLength, 'Risk JavaScript findings');
   const obfuscationView = readDenseArray(obfuscationArray, obfuscationLength, 'Risk obfuscation findings');
+  const dependencyView = readDenseArray(dependencyArray, dependencyLength, 'Risk dependency findings');
 
   const lifecycleFilePath = Object.getOwnPropertyDescriptor(record, 'lifecycleFilePath')?.value;
   if (lifecycleFilePath !== undefined && typeof lifecycleFilePath !== 'string') {
@@ -228,6 +254,7 @@ function requireInputBuckets(value: unknown): RiskInputBuckets {
     lifecycleFindings: lifecycleView.values,
     javascriptFindings: javascriptView.values,
     obfuscationFindings: obfuscationView.values,
+    dependencyFindings: dependencyView.values,
     ...(lifecycleFilePath === undefined ? {} : { lifecycleFilePath }),
   };
 }
@@ -264,8 +291,11 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
       ? ['ruleId', 'name', 'description', 'severity', 'category', 'lifecycleScript', 'command', 'matchedText']
       : origin === 'javascript'
         ? ['ruleId', 'name', 'description', 'severity', 'category', 'filePath', 'nodeType', 'location', 'matchedSource']
-        : ['ruleId', 'name', 'description', 'severity', 'category', 'filePath', 'nodeType', 'location', 'matchedSource', 'evidence'];
-    const rawRecord = requireRecordShape(rawFinding, requiredKeys, [], `Risk ${origin} finding`);
+        : origin === 'obfuscation'
+          ? ['ruleId', 'name', 'description', 'severity', 'category', 'filePath', 'nodeType', 'location', 'matchedSource', 'evidence']
+          : ['ruleId', 'name', 'description', 'severity', 'category', 'dependencyName', 'specifier', 'dependencyType', 'sourceIdentity'];
+    const optionalKeys = origin === 'dependency' ? ['installedPath', 'resolved', 'relatedReference'] : [];
+    const rawRecord = requireRecordShape(rawFinding, requiredKeys, optionalKeys, `Risk ${origin} finding`);
 
     const ruleId = addText(requireString(readOwnDataProperty(rawRecord, 'ruleId', `Risk ${origin} finding`), 'ruleId'));
     if (!isRiskRuleId(ruleId)) {
@@ -294,6 +324,13 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
     let command: string | undefined;
     let matchedText: string | undefined;
     let evidence: string | undefined;
+    let sourceIdentity: string | undefined;
+    let dependencyName: string | undefined;
+    let dependencySpecifier: string | undefined;
+    let dependencyType: DependencyType | undefined;
+    let installedPath: string | undefined;
+    let resolved: string | undefined;
+    let relatedReference: string | undefined;
 
     if (origin === 'lifecycle') {
       if (optionalFilePath !== undefined) {
@@ -306,6 +343,25 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
       lifecycleScript = scriptName;
       command = addText(requireString(readOwnDataProperty(rawRecord, 'command', `Risk ${origin} finding`), 'command'));
       matchedText = addText(requireString(readOwnDataProperty(rawRecord, 'matchedText', `Risk ${origin} finding`), 'matchedText'));
+    } else if (origin === 'dependency') {
+      sourceIdentity = addText(requireString(readOwnDataProperty(rawRecord, 'sourceIdentity', `Risk ${origin} finding`), 'sourceIdentity'));
+      if (sourceIdentity.trim().length === 0) throw new Error('Risk dependency finding sourceIdentity must not be blank.');
+      filePath = sourceIdentity;
+      dependencyName = addText(requireString(readOwnDataProperty(rawRecord, 'dependencyName', `Risk ${origin} finding`), 'dependencyName'));
+      dependencySpecifier = addText(requireString(readOwnDataProperty(rawRecord, 'specifier', `Risk ${origin} finding`), 'specifier'));
+      const rawDependencyType = addText(requireString(readOwnDataProperty(rawRecord, 'dependencyType', `Risk ${origin} finding`), 'dependencyType'));
+      if (!isDependencyType(rawDependencyType)) throw new Error('Risk dependency finding has an invalid dependency type.');
+      dependencyType = rawDependencyType;
+      for (const key of optionalKeys) {
+        const descriptor = Object.getOwnPropertyDescriptor(rawRecord, key);
+        if (descriptor !== undefined) {
+          if (typeof descriptor.value !== 'string') throw new Error(`Risk dependency finding ${key} must be a string.`);
+          const fieldValue = addText(descriptor.value);
+          if (key === 'installedPath') installedPath = fieldValue;
+          else if (key === 'resolved') resolved = fieldValue;
+          else relatedReference = fieldValue;
+        }
+      }
     } else {
       const suppliedFilePath = requireString(readOwnDataProperty(rawRecord, 'filePath', `Risk ${origin} finding`), 'filePath');
       if (suppliedFilePath.trim().length === 0) {
@@ -334,6 +390,13 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
       ...(command === undefined ? {} : { command }),
       ...(matchedText === undefined ? {} : { matchedText }),
       ...(evidence === undefined ? {} : { evidence }),
+      ...(sourceIdentity === undefined ? {} : { sourceIdentity }),
+      ...(dependencyName === undefined ? {} : { dependencyName }),
+      ...(dependencySpecifier === undefined ? {} : { dependencySpecifier }),
+      ...(dependencyType === undefined ? {} : { dependencyType }),
+      ...(installedPath === undefined ? {} : { installedPath }),
+      ...(resolved === undefined ? {} : { resolved }),
+      ...(relatedReference === undefined ? {} : { relatedReference }),
     };
     normalized.push(normalizedFinding);
   };
@@ -346,6 +409,9 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
   }
   for (const finding of buckets.obfuscationFindings) {
     append(finding, 'obfuscation');
+  }
+  for (const finding of buckets.dependencyFindings) {
+    append(finding, 'dependency');
   }
 
   return normalized;

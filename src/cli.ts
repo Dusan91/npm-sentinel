@@ -9,12 +9,23 @@ import { detectObfuscationIndicators } from './detection/obfuscation-detection-e
 import type { JavaScriptSourceType } from './scanners/javascript-parser.js';
 import { assessRisk } from './risk/risk-scoring-engine.js';
 import type { RiskAssessment } from './risk/risk.types.js';
+import {
+  MAX_DEPENDENCY_LOCKFILE_BYTES,
+  MAX_DEPENDENCY_MANIFEST_BYTES,
+  readBoundedDependencyFile,
+} from './dependencies/dependency-reader.js';
+import { parseDependencyManifestText } from './dependencies/dependency-normalizer.js';
+import { parsePackageLockText } from './dependencies/lockfile-parser.js';
+import { analyzeDependencies as runDependencyAnalysis } from './dependencies/dependency-detection-engine.js';
+import type { DependencyAnalysisResult, DependencyGraphEdge } from './dependencies/dependency.types.js';
 
-const TOOL_NAME = 'NPM SENTINEL v0.5.0';
+const TOOL_NAME = 'NPM SENTINEL v0.6.0';
 const LIFECYCLE_NAMES = ['preinstall', 'install', 'postinstall'] as const;
 const USAGE = [
   'Usage:',
   '  npm-sentinel <path-to-package.json>',
+  '  npm-sentinel --deps <path-to-package.json>',
+  '  npm-sentinel --deps <path-to-package.json> --lockfile <path-to-package-lock.json>',
   '  npm-sentinel --js <path-to-javascript-file>',
   '  npm-sentinel --js <path-to-javascript-file> --script',
 ].join('\n');
@@ -173,7 +184,124 @@ async function analyzePackageJson(packagePath: string): Promise<void> {
   console.log('Malware verdict: Unknown');
 }
 
+function printUnresolvedDependency(edge: DependencyGraphEdge): void {
+  console.log(`  ${sanitizeTerminalText(edge.dependencyName)}: ${sanitizeTerminalText(edge.reason ?? 'unresolved')}`);
+}
+
+function printDependencyResult(result: DependencyAnalysisResult): void {
+  console.log('');
+  console.log('DEPENDENCY SECURITY FINDINGS');
+  if (result.findings.length === 0) {
+    console.log('No matching dependency security indicators found');
+  } else {
+    for (const finding of result.findings) {
+      console.log(`Rule ID: ${sanitizeTerminalText(finding.ruleId)}`);
+      console.log(`Name: ${sanitizeTerminalText(finding.name)}`);
+      console.log(`Description: ${sanitizeTerminalText(finding.description)}`);
+      console.log(`Severity: ${sanitizeTerminalText(finding.severity.toUpperCase())}`);
+      console.log(`Dependency: ${sanitizeTerminalText(finding.dependencyName)}`);
+      console.log(`Specifier: ${sanitizeTerminalText(finding.specifier)}`);
+      console.log(`Dependency type: ${sanitizeTerminalText(finding.dependencyType)}`);
+      console.log(`Source identity: ${sanitizeTerminalText(finding.sourceIdentity)}`);
+      if (finding.installedPath !== undefined) {
+        console.log(`Installed path: ${sanitizeTerminalText(finding.installedPath)}`);
+      }
+      if (finding.resolved !== undefined) console.log(`Resolved source: ${sanitizeTerminalText(finding.resolved)}`);
+      if (finding.relatedReference !== undefined) {
+        console.log(`Similar reference package: ${sanitizeTerminalText(finding.relatedReference)}`);
+      }
+    }
+  }
+  console.log(`Total dependency security findings: ${result.findings.length}`);
+  if (result.findings.length > 0) console.log('Manual review required');
+}
+
+async function analyzeDependencyFiles(manifestPath: string, lockfilePath?: string): Promise<void> {
+  const manifestBuffer = await readBoundedDependencyFile(
+    manifestPath, MAX_DEPENDENCY_MANIFEST_BYTES, 'Dependency manifest',
+  );
+  let manifestText: string;
+  try {
+    manifestText = new TextDecoder('utf-8', { fatal: true }).decode(manifestBuffer);
+  } catch (error) {
+    throw new Error(`Dependency manifest is not valid UTF-8: ${manifestPath}`, { cause: error });
+  }
+  const manifest = parseDependencyManifestText(manifestText, manifestPath);
+
+  let lockfile;
+  if (lockfilePath !== undefined) {
+    const lockfileBuffer = await readBoundedDependencyFile(
+      lockfilePath, MAX_DEPENDENCY_LOCKFILE_BYTES, 'Dependency lockfile',
+    );
+    let lockfileText: string;
+    try {
+      lockfileText = new TextDecoder('utf-8', { fatal: true }).decode(lockfileBuffer);
+    } catch (error) {
+      throw new Error(`Dependency lockfile is not valid UTF-8: ${lockfilePath}`, { cause: error });
+    }
+    lockfile = parsePackageLockText(lockfileText, lockfilePath);
+  }
+  const result = runDependencyAnalysis(manifest, lockfile);
+  const riskAssessment = assessRisk({
+    lifecycleFindings: [],
+    javascriptFindings: [],
+    obfuscationFindings: [],
+    dependencyFindings: result.findings,
+  });
+
+  console.log(TOOL_NAME);
+  console.log('Analysis mode: Dependencies');
+  console.log(`Analyzed manifest: ${sanitizeTerminalText(resolve(manifestPath))}`);
+  if (lockfilePath !== undefined) console.log(`Analyzed lockfile: ${sanitizeTerminalText(resolve(lockfilePath))}`);
+  console.log(`Dependency declarations: ${result.declarationCount}`);
+  console.log(`dependencies: ${result.countsByType.dependencies}`);
+  console.log(`devDependencies: ${result.countsByType.devDependencies}`);
+  console.log(`peerDependencies: ${result.countsByType.peerDependencies}`);
+  console.log(`optionalDependencies: ${result.countsByType.optionalDependencies}`);
+  if (result.graph === undefined) {
+    console.log(`Direct dependency declarations: ${result.declarationCount}`);
+    console.log('Transitive dependency count: unavailable (no lockfile provided)');
+    console.log('Graph statistics: unavailable (no lockfile provided)');
+    console.log('Unresolved dependency references: unavailable (no lockfile provided)');
+  } else {
+    console.log(`Direct dependency declarations: ${result.graph.directDependencyCount}`);
+    console.log(`Transitive dependency count: ${result.graph.transitiveDependencyCount}`);
+    console.log(`Graph nodes: ${result.graph.nodes.length}`);
+    console.log(`Graph edges: ${result.graph.edges.length}`);
+    console.log(`Unresolved dependency references: ${result.graph.unresolvedCount}`);
+    for (const edge of result.graph.edges) {
+      if (edge.unresolved) printUnresolvedDependency(edge);
+    }
+  }
+  printDependencyResult(result);
+  printRiskAssessment(riskAssessment);
+  console.log('Malware verdict: Unknown');
+}
+
 export async function runCli(args: readonly string[] = process.argv.slice(2)): Promise<void> {
+  if (args[0] === '--deps') {
+    const manifestPath = args[1];
+    const lockOption = args[2];
+    const lockfilePath = args[3];
+    if (
+      manifestPath === undefined || manifestPath.length === 0 || manifestPath.startsWith('-') ||
+      (args.length !== 2 && (args.length !== 4 || lockOption !== '--lockfile' ||
+        lockfilePath === undefined || lockfilePath.length === 0 || lockfilePath.startsWith('-')))
+    ) {
+      invalidArguments();
+      return;
+    }
+    try {
+      await analyzeDependencyFiles(manifestPath, lockfilePath);
+      process.exitCode = 0;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (args[0] === '--js') {
     const filePath = args[1];
     const scriptOption = args[2];
