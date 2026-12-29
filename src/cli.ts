@@ -185,16 +185,18 @@ async function analyzePackageJson(packagePath: string): Promise<void> {
 }
 
 function printUnresolvedDependency(edge: DependencyGraphEdge): void {
-  console.log(`  ${sanitizeTerminalText(edge.dependencyName)}: ${sanitizeTerminalText(edge.reason ?? 'unresolved')}`);
+  console.log(`  ${sanitizeTerminalText(edge.dependencyName)}: ${sanitizeTerminalText(edge.reason ?? 'unresolved')} ` +
+    `(source: ${sanitizeTerminalText(edge.sourceCompatibility)}, version: ${sanitizeTerminalText(edge.versionCompatibility)}` +
+    `${edge.candidateInstalledPath === undefined ? '' : `, candidate: ${sanitizeTerminalText(edge.candidateInstalledPath)}`})`);
 }
 
-function printDependencyResult(result: DependencyAnalysisResult): void {
+function printDependencyFindings(title: string, findings: DependencyAnalysisResult['findings']): void {
   console.log('');
-  console.log('DEPENDENCY SECURITY FINDINGS');
-  if (result.findings.length === 0) {
+  console.log(title);
+  if (findings.length === 0) {
     console.log('No matching dependency security indicators found');
   } else {
-    for (const finding of result.findings) {
+    for (const finding of findings) {
       console.log(`Rule ID: ${sanitizeTerminalText(finding.ruleId)}`);
       console.log(`Name: ${sanitizeTerminalText(finding.name)}`);
       console.log(`Description: ${sanitizeTerminalText(finding.description)}`);
@@ -203,6 +205,7 @@ function printDependencyResult(result: DependencyAnalysisResult): void {
       console.log(`Specifier: ${sanitizeTerminalText(finding.specifier)}`);
       console.log(`Dependency type: ${sanitizeTerminalText(finding.dependencyType)}`);
       console.log(`Source identity: ${sanitizeTerminalText(finding.sourceIdentity)}`);
+      console.log(`Finding scope: ${sanitizeTerminalText(finding.scope)}`);
       if (finding.installedPath !== undefined) {
         console.log(`Installed path: ${sanitizeTerminalText(finding.installedPath)}`);
       }
@@ -212,8 +215,8 @@ function printDependencyResult(result: DependencyAnalysisResult): void {
       }
     }
   }
-  console.log(`Total dependency security findings: ${result.findings.length}`);
-  if (result.findings.length > 0) console.log('Manual review required');
+  console.log(`Total findings in this scope: ${findings.length}`);
+  if (findings.length > 0) console.log('Manual review required');
 }
 
 async function analyzeDependencyFiles(manifestPath: string, lockfilePath?: string): Promise<void> {
@@ -246,7 +249,7 @@ async function analyzeDependencyFiles(manifestPath: string, lockfilePath?: strin
     lifecycleFindings: [],
     javascriptFindings: [],
     obfuscationFindings: [],
-    dependencyFindings: result.findings,
+    dependencyFindings: result.activeFindings,
   });
 
   console.log(TOOL_NAME);
@@ -272,9 +275,21 @@ async function analyzeDependencyFiles(manifestPath: string, lockfilePath?: strin
     for (const edge of result.graph.edges) {
       if (edge.unresolved) printUnresolvedDependency(edge);
     }
+    console.log(`Reachable lockfile records: ${result.graph.reachableInstalledPaths.size}`);
+    console.log(`Unreachable lockfile records: ${(result.lockfile?.packages.length ?? 0) - result.graph.reachableInstalledPaths.size}`);
   }
-  printDependencyResult(result);
+  console.log('Relationship compatibility: source compatibility is verified only for registry archive metadata; exact versions are checked, while ranges and tags remain unchecked. Unsupported sources and link records are not traversed.');
+  console.log(`Manifest-lockfile consistency entries: ${result.consistency.length}`);
+  for (const entry of result.consistency) {
+    console.log(`  ${sanitizeTerminalText(entry.dependencyType)} ${sanitizeTerminalText(entry.declarationName)}: ${sanitizeTerminalText(entry.status)}${entry.reason === undefined ? '' : ` (${sanitizeTerminalText(entry.reason)})`}`);
+  }
+  if (result.rootIdentity !== undefined) console.log(`Root package identity consistency: ${result.rootIdentity.status}`);
+  console.log(`Analysis completeness: ${result.analysisCompleteness}`);
+  printDependencyFindings('ACTIVE DEPENDENCY SECURITY FINDINGS', result.activeFindings);
+  printDependencyFindings('UNREACHABLE LOCKFILE SECURITY FINDINGS', result.unreachableFindings);
   printRiskAssessment(riskAssessment);
+  console.log('Primary risk score scope: manifest findings and confirmed reachable lockfile findings. Unreachable lockfile findings are listed separately and excluded.');
+  console.log('Unreachable does not prove unused, uninstalled, or harmless. Peer placement, links, workspaces, and semver ranges are not fully resolved.');
   console.log('Malware verdict: Unknown');
 }
 

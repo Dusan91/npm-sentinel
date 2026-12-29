@@ -42,6 +42,7 @@ function finding(
     ...(context.packageRecord === undefined ? {} : { installedPath: context.packageRecord.installedPath }),
     ...(context.packageRecord?.resolved === undefined ? {} : { resolved: context.packageRecord.resolved }),
     ...(relatedReference === undefined ? {} : { relatedReference }),
+    scope: context.scope,
   };
 }
 

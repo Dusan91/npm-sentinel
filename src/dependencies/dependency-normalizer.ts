@@ -1,4 +1,5 @@
 import { classifyDependencySpecifier } from './dependency-specifier.js';
+import { MAX_DEPENDENCY_MANIFEST_BYTES } from './dependency-reader.js';
 import type { DependencyDeclaration, DependencyManifest, DependencyType } from './dependency.types.js';
 
 // High enough for ordinary manifests while bounding per-declaration rule work.
@@ -41,6 +42,15 @@ export function normalizeDependencyManifest(
   if (!isRecord(value)) throw new Error('Dependency manifest must be an ordinary object.');
 
   const declarations: DependencyDeclaration[] = [];
+  const nameDescriptor = Object.getOwnPropertyDescriptor(value, 'name');
+  const versionDescriptor = Object.getOwnPropertyDescriptor(value, 'version');
+  for (const [key, descriptor] of [['name', nameDescriptor], ['version', versionDescriptor]] as const) {
+    if (descriptor !== undefined && (!Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
+      typeof descriptor.value !== 'string' || descriptor.value.length === 0 ||
+      descriptor.value.length > MAX_DEPENDENCY_SPECIFIER_LENGTH)) {
+      throw new Error(`Dependency manifest ${key} must be a bounded string data property.`);
+    }
+  }
   const counts: Record<DependencyType, number> = {
     dependencies: 0,
     devDependencies: 0,
@@ -89,6 +99,8 @@ export function normalizeDependencyManifest(
 
   return {
     sourceIdentity,
+    ...(nameDescriptor === undefined ? {} : { name: nameDescriptor.value as string }),
+    ...(versionDescriptor === undefined ? {} : { version: versionDescriptor.value as string }),
     declarations,
     counts: Object.freeze({ ...counts }),
   };
@@ -98,6 +110,12 @@ export function parseDependencyManifestText(
   text: string,
   sourceIdentity: string,
 ): DependencyManifest {
+  // This exported text boundary uses UTF-8 bytes; declaration/name/specifier
+  // limits below remain UTF-16 code-unit limits after JSON decoding.
+  if (typeof text !== 'string') throw new Error('Dependency manifest input must be text.');
+  if (Buffer.byteLength(text, 'utf8') > MAX_DEPENDENCY_MANIFEST_BYTES) {
+    throw new Error(`Dependency manifest exceeds the ${MAX_DEPENDENCY_MANIFEST_BYTES}-byte size limit.`);
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text) as unknown;

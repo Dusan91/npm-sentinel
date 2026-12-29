@@ -67,6 +67,7 @@ export interface RiskFinding {
   readonly installedPath?: string;
   readonly resolved?: string;
   readonly relatedReference?: string;
+  readonly dependencyScope?: 'manifest' | 'reachable-lockfile' | 'unreachable-lockfile';
 }
 
 export interface RiskAssessmentInput {

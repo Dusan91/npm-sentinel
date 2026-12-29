@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../src/cli.js';
 import { buildDependencyGraph, MAX_DEPENDENCY_GRAPH_EDGES, MAX_DEPENDENCY_GRAPH_NODES, MAX_DEPENDENCY_GRAPH_WORK } from '../src/dependencies/dependency-graph.js';
 import { analyzeDependencies, MAX_DEPENDENCY_FINDING_TEXT_LENGTH, MAX_DEPENDENCY_RAW_FINDINGS, MAX_DEPENDENCY_RULE_INVOCATIONS } from '../src/dependencies/dependency-detection-engine.js';
-import { DEPENDENCY_DETECTION_RULES, MAX_TYPOSQUATTING_COMPARISON_WORK } from '../src/dependencies/dependency-detection.rules.js';
-import { normalizeDependencyManifest, MAX_DEPENDENCY_DECLARATIONS, MAX_DEPENDENCY_NAME_LENGTH, MAX_DEPENDENCY_SOURCE_IDENTITY_LENGTH, MAX_DEPENDENCY_SPECIFIER_LENGTH } from '../src/dependencies/dependency-normalizer.js';
+import { DEPENDENCY_DETECTION_RULES, MAX_REGISTRY_HOSTS, MAX_TYPOSQUATTING_COMPARISON_WORK, MAX_TYPOSQUATTING_REFERENCE_NAMES } from '../src/dependencies/dependency-detection.rules.js';
+import { normalizeDependencyManifest, parseDependencyManifestText, MAX_DEPENDENCY_DECLARATIONS, MAX_DEPENDENCY_NAME_LENGTH, MAX_DEPENDENCY_SOURCE_IDENTITY_LENGTH, MAX_DEPENDENCY_SPECIFIER_LENGTH } from '../src/dependencies/dependency-normalizer.js';
 import { MAX_DEPENDENCY_LOCKFILE_BYTES, MAX_DEPENDENCY_MANIFEST_BYTES, readBoundedDependencyFile } from '../src/dependencies/dependency-reader.js';
 import { classifyDependencySpecifier } from '../src/dependencies/dependency-specifier.js';
 import { MAX_LOCKFILE_DEPENDENCY_DECLARATIONS, MAX_LOCKFILE_PACKAGES, parsePackageLockText } from '../src/dependencies/lockfile-parser.js';
@@ -236,6 +236,30 @@ describe('package-lock parsing', () => {
       `Lockfile dependency declarations exceed the maximum of ${MAX_LOCKFILE_DEPENDENCY_DECLARATIONS}`,
     );
   });
+
+  it('enforces the per-package declaration ceiling independently of the aggregate ceiling', () => {
+    const declarations: Record<string, string> = {};
+    for (let index = 0; index < 20_000; index += 1) declarations[`dep-${index}`] = '1.0.0';
+    const lockText = (count: number): string => {
+      const entries = Object.fromEntries(Object.entries(declarations).slice(0, count));
+      return JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/x': { dependencies: entries } } });
+    };
+    expect(parsePackageLockText(lockText(20_000), 'lock').packages).toHaveLength(1);
+    const tooMany = { ...declarations, extra: '1.0.0' };
+    expect(() => parsePackageLockText(JSON.stringify({ lockfileVersion: 3,
+      packages: { '': {}, 'node_modules/x': { dependencies: tooMany } } }), 'lock')).toThrow('too many declarations');
+  });
+
+  it('bounds exported manifest and lockfile text parsers at exact UTF-8 byte limits', () => {
+    const manifestExact = `${' '.repeat(MAX_DEPENDENCY_MANIFEST_BYTES - 2)}{}`;
+    expect(Buffer.byteLength(manifestExact, 'utf8')).toBe(MAX_DEPENDENCY_MANIFEST_BYTES);
+    expect(parseDependencyManifestText(manifestExact, 'manifest').declarations).toHaveLength(0);
+    expect(() => parseDependencyManifestText(`${manifestExact} `, 'manifest')).toThrow('size limit');
+    const lockPrefix = '{"lockfileVersion":3,"packages":{"":{}}}';
+    const lockExact = `${lockPrefix}${' '.repeat(MAX_DEPENDENCY_LOCKFILE_BYTES - Buffer.byteLength(lockPrefix, 'utf8'))}`;
+    expect(parsePackageLockText(lockExact, 'lock').packages).toHaveLength(0);
+    expect(() => parsePackageLockText(`${lockExact} `, 'lock')).toThrow('size limit');
+  });
 });
 
 describe('dependency graph construction', () => {
@@ -272,14 +296,70 @@ describe('dependency graph construction', () => {
     } }, 'manifest');
     const lock = parsePackageLockText(JSON.stringify({ lockfileVersion: 3, packages: {
       '': {},
-      'node_modules/alias': { name: 'real-package', version: '1.0.0' },
-      'node_modules/mismatched': { version: '1.0.0' },
+      'node_modules/alias': { name: 'real-package', version: '1.0.0', resolved: 'https://registry.npmjs.org/real-package/-/real-package-1.0.0.tgz' },
+      'node_modules/mismatched': { version: '1.0.0', resolved: 'https://registry.npmjs.org/mismatched/-/mismatched-1.0.0.tgz' },
     } }), 'lock');
     const graph = buildDependencyGraph(manifest.declarations, lock);
     expect(graph.edges).toEqual([
       expect.objectContaining({ dependencyName: 'alias', to: 'lock:node_modules/alias', unresolved: false }),
-      expect.objectContaining({ dependencyName: 'mismatched', to: null, unresolved: true, reason: 'ambiguous-resolution' }),
+      expect.objectContaining({ dependencyName: 'mismatched', to: null, unresolved: true, reason: 'version-mismatch' }),
     ]);
+  });
+
+  it('keeps incompatible source candidates unresolved and does not fall back past a nearer conflict', () => {
+    const manifest = normalizeDependencyManifest({ dependencies: {
+      local: 'file:../local', app: '1.0.0',
+    } }, 'manifest');
+    const lock = parsePackageLockText(JSON.stringify({ lockfileVersion: 3, packages: {
+      '': {},
+      'node_modules/local': { version: '1.0.0', resolved: 'https://registry.npmjs.org/local/-/local-1.0.0.tgz' },
+      'node_modules/app': { version: '1.0.0', resolved: 'https://registry.npmjs.org/app/-/app-1.0.0.tgz',
+        dependencies: { shared: '1.0.0' } },
+      'node_modules/shared': { version: '1.0.0', resolved: 'https://registry.npmjs.org/shared/-/shared-1.0.0.tgz' },
+      'node_modules/app/node_modules/shared': { version: '1.0.0', resolved: 'git+https://github.com/example/shared.git' },
+    } }), 'lock');
+    const graph = buildDependencyGraph(manifest.declarations, lock);
+    expect(graph.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ dependencyName: 'local', to: null, candidateInstalledPath: 'node_modules/local',
+        sourceCompatibility: 'unsupported', reason: 'unsupported-source' }),
+      expect.objectContaining({ dependencyName: 'shared', to: null,
+        candidateInstalledPath: 'node_modules/app/node_modules/shared', sourceCompatibility: 'incompatible',
+        reason: 'incompatible-source' }),
+    ]));
+    expect(graph.edges.some((edge) => edge.dependencyName === 'shared' && edge.to === 'lock:node_modules/shared')).toBe(false);
+    expect(graph.reachableInstalledPaths).toEqual(new Set(['node_modules/app']));
+  });
+
+  it('makes missing source metadata, workspace links, and exact version mismatches explicit', () => {
+    const manifest = normalizeDependencyManifest({ dependencies: {
+      noSource: '^1.0.0', linked: 'workspace:*', exact: '2.0.0',
+    } }, 'manifest');
+    const lock = parsePackageLockText(JSON.stringify({ lockfileVersion: 3, packages: {
+      '': {},
+      'node_modules/noSource': { version: '1.2.0' },
+      'node_modules/linked': { version: '1.0.0', link: true, resolved: 'file:../linked' },
+      'node_modules/exact': { version: '1.0.0', resolved: 'https://registry.npmjs.org/exact/-/exact-1.0.0.tgz' },
+    } }), 'lock');
+    expect(buildDependencyGraph(manifest.declarations, lock).edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ dependencyName: 'noSource', to: null, reason: 'missing-source-metadata',
+        sourceCompatibility: 'unverified', versionCompatibility: 'unchecked' }),
+      expect.objectContaining({ dependencyName: 'linked', to: null, candidateInstalledPath: 'node_modules/linked',
+        reason: 'unsupported-link', sourceCompatibility: 'unsupported' }),
+      expect.objectContaining({ dependencyName: 'exact', to: null, reason: 'version-mismatch',
+        sourceCompatibility: 'compatible', versionCompatibility: 'mismatched' }),
+    ]));
+  });
+
+  it('confirms alias target identity and exact version only with registry archive metadata', () => {
+    const manifest = normalizeDependencyManifest({ dependencies: { alias: 'npm:real-package@1.0.0' } }, 'manifest');
+    const lock = parsePackageLockText(JSON.stringify({ lockfileVersion: 3, packages: {
+      '': {},
+      'node_modules/alias': { name: 'real-package', version: '1.0.0',
+        resolved: 'https://registry.npmjs.org/real-package/-/real-package-1.0.0.tgz' },
+    } }), 'lock');
+    expect(buildDependencyGraph(manifest.declarations, lock).edges[0]).toMatchObject({
+      to: 'lock:node_modules/alias', sourceCompatibility: 'compatible', versionCompatibility: 'matched', unresolved: false,
+    });
   });
 
   it('enforces graph node, edge and work limits before returning a graph', () => {
@@ -309,6 +389,7 @@ describe('dependency graph construction', () => {
     const manifest = normalizeDependencyManifest({ dependencies: declarationObject }, 'manifest');
     const packages = Array.from({ length: count }, (_, index) => ({
       installedPath: `node_modules/direct-${index}`, name: `direct-${index}`, version: '1.0.0',
+      resolved: `https://registry.npmjs.org/direct-${index}/-/direct-${index}-1.0.0.tgz`,
       dependencies: new Map(Array.from({ length: 4 }, (unused, childIndex) => [`missing-${childIndex}`, '1.0.0'] as const)),
       optionalDependencies: new Map<string, string>(), dev: false, optional: false, devOptional: false,
       link: false, inBundle: false, hasInstallScript: false,
@@ -336,7 +417,7 @@ describe('dependency graph construction', () => {
     let installedPath = 'node_modules/p0';
     for (let index = 0; index < depth; index += 1) {
       packageRecords.push({
-        installedPath, name: `p${index}`, version: '1.0.0',
+        installedPath, name: `p${index}`, version: '1.0.0', resolved: `https://registry.npmjs.org/p${index}/-/p${index}-1.0.0.tgz`,
         dependencies: new Map([[`p${index + 1}`, '1.0.0']]),
         optionalDependencies: new Map(), dev: false, optional: false, devOptional: false,
         link: false, inBundle: false, hasInstallScript: false,
@@ -344,7 +425,7 @@ describe('dependency graph construction', () => {
       installedPath += `/node_modules/p${index + 1}`;
     }
     packageRecords.push({
-      installedPath, name: `p${depth}`, version: '1.0.0',
+      installedPath, name: `p${depth}`, version: '1.0.0', resolved: `https://registry.npmjs.org/p${depth}/-/p${depth}-1.0.0.tgz`,
       dependencies: new Map(Array.from({ length: 5_000 }, (_, index) => [`absent-${index}`, '1.0.0'] as const)),
       optionalDependencies: new Map(), dev: false, optional: false, devOptional: false,
       link: false, inBundle: false, hasInstallScript: false,
@@ -358,9 +439,106 @@ describe('dependency graph construction', () => {
     };
     expect(() => buildDependencyGraph(manifest.declarations, lock)).toThrow('traversal work exceeds');
   });
+
+  it('accepts the exact graph work budget and rejects one additional work unit', () => {
+    const depth = 180;
+    const missingCount = 5_000;
+    const packages: ParsedLockfile['packages'][number][] = [];
+    let installedPath = 'node_modules/p0';
+    for (let index = 0; index < depth; index += 1) {
+      packages.push({ installedPath, name: `p${index}`, version: '1.0.0',
+        resolved: `https://registry.npmjs.org/p${index}/-/p${index}-1.0.0.tgz`,
+        dependencies: new Map([[`p${index + 1}`, '1.0.0']]), optionalDependencies: new Map(),
+        dev: false, optional: false, devOptional: false, link: false, inBundle: false, hasInstallScript: false });
+      installedPath += `/node_modules/p${index + 1}`;
+    }
+    packages.push({ installedPath, name: `p${depth}`, version: '1.0.0',
+      resolved: `https://registry.npmjs.org/p${depth}/-/p${depth}-1.0.0.tgz`,
+      dependencies: new Map(Array.from({ length: missingCount }, (_, index) => [`absent-${index}`, '^1.0.0'] as const)),
+      optionalDependencies: new Map(), dev: false, optional: false, devOptional: false,
+      link: false, inBundle: false, hasInstallScript: false });
+    const lock: ParsedLockfile = { sourceIdentity: 'lock', lockfileVersion: 3,
+      root: { installedPath: '', dependencies: new Map(), optionalDependencies: new Map(), dev: false,
+        optional: false, devOptional: false, link: false, inBundle: false, hasInstallScript: false }, packages };
+    const base = normalizeDependencyManifest({ dependencies: { p0: '1.0.0' } }, 'manifest').declarations;
+    const baseline = buildDependencyGraph(base, lock).traversalWork;
+    expect((MAX_DEPENDENCY_GRAPH_WORK - baseline) % 2).toBe(0);
+    const fillerCount = (MAX_DEPENDENCY_GRAPH_WORK - baseline) / 2;
+    const filler = Array.from({ length: fillerCount }, (_, index): DependencyDeclaration => ({
+      name: `unsupported-${index}`, specifier: '???', type: 'dependencies', sourceIdentity: 'manifest',
+      classification: { kind: 'unknown', original: '???' },
+    }));
+    expect(buildDependencyGraph([...base, ...filler], lock).traversalWork).toBe(MAX_DEPENDENCY_GRAPH_WORK);
+    expect(() => buildDependencyGraph([...base, ...filler, { ...filler[0]!, name: 'one-more' }], lock))
+      .toThrow('traversal work exceeds');
+  }, 20_000);
 });
 
 describe('dependency detection rules', () => {
+  it('accepts exact registry and reference list limits and rejects one extra entry', () => {
+    const manifest = normalizeDependencyManifest({}, 'manifest');
+    expect(() => analyzeDependencies(manifest, undefined, {
+      registryHosts: Array.from({ length: MAX_REGISTRY_HOSTS }, (_, index) => `registry-${index}.example`),
+      typosquattingReferenceNames: Array.from({ length: MAX_TYPOSQUATTING_REFERENCE_NAMES }, (_, index) => `ref-${index}`),
+    })).not.toThrow();
+    expect(() => analyzeDependencies(manifest, undefined, {
+      registryHosts: Array.from({ length: MAX_REGISTRY_HOSTS + 1 }, (_, index) => `registry-${index}.example`),
+    })).toThrow('maximum of 64');
+    expect(() => analyzeDependencies(manifest, undefined, {
+      typosquattingReferenceNames: Array.from({ length: MAX_TYPOSQUATTING_REFERENCE_NAMES + 1 }, (_, index) => `ref-${index}`),
+    })).toThrow('maximum of 512');
+  });
+
+  it('separates manifest, reachable, and unreachable findings and excludes unreachable findings from active scoring', () => {
+    const manifest = normalizeDependencyManifest({ dependencies: { active: '1.0.0', missing: '1.0.0' } }, 'manifest');
+    const lock = parsePackageLockText(JSON.stringify({ lockfileVersion: 3, packages: {
+      '': { dependencies: { active: '1.0.0', missing: '1.0.0' } },
+      'node_modules/active': { version: '1.0.0', resolved: 'https://registry.npmjs.org.evil.test/active.tgz',
+        dependencies: { shared: '1.0.0' } },
+      'node_modules/shared': { version: '1.0.0', resolved: 'https://registry.npmjs.org/shared/-/shared-1.0.0.tgz' },
+      'node_modules/stale': { version: '9.0.0', resolved: 'https://evil.example.test/stale.tgz' },
+    } }), 'lock');
+    const result = analyzeDependencies(manifest, lock);
+    expect(result.activeFindings.every((finding) => finding.scope !== 'unreachable-lockfile')).toBe(true);
+    expect(result.unreachableFindings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ dependencyName: 'stale', scope: 'unreachable-lockfile', installedPath: 'node_modules/stale' }),
+    ]));
+    expect(result.graph?.reachableInstalledPaths).toEqual(new Set(['node_modules/active', 'node_modules/shared']));
+    expect(result.graph?.edges.some((edge) => edge.dependencyName === 'missing' && edge.unresolved)).toBe(true);
+    const primary = assessRisk({ lifecycleFindings: [], javascriptFindings: [], obfuscationFindings: [],
+      dependencyFindings: result.activeFindings });
+    expect(primary.rawWeightedScore).toBe(25);
+    const reordered = analyzeDependencies(normalizeDependencyManifest({ dependencies: { missing: '1.0.0', active: '1.0.0' } }, 'manifest'), lock);
+    expect(reordered.activeFindings).toEqual(result.activeFindings);
+    expect(reordered.unreachableFindings).toEqual(result.unreachableFindings);
+  });
+
+  it('compares root declarations by section and leaves ranges unchecked', () => {
+    const manifest = normalizeDependencyManifest({ name: 'root', version: '1.0.0', dependencies: {
+      exact: '1.0.0', changed: '2.0.0', range: '^1.0.0', missing: '1.0.0',
+    }, devDependencies: { dev: '1.0.0', section: '1.0.0' } }, 'manifest');
+    const lock = parsePackageLockText(JSON.stringify({ lockfileVersion: 3, packages: { '': {
+      name: 'root', version: '1.0.0',
+      devDependencies: { dev: '1.0.0' },
+      dependencies: { exact: '1.0.0', changed: '3.0.0', range: '^1.0.0', extra: '1.0.0', section: '1.0.0' },
+    } } }), 'lock');
+    const result = analyzeDependencies(manifest, lock);
+    expect(result.rootIdentity?.status).toBe('matched');
+    expect(result.consistency).toEqual(expect.arrayContaining([
+      expect.objectContaining({ declarationName: 'exact', status: 'matched' }),
+      expect.objectContaining({ declarationName: 'changed', status: 'mismatched' }),
+      expect.objectContaining({ declarationName: 'range', status: 'unchecked' }),
+      expect.objectContaining({ declarationName: 'missing', status: 'missing' }),
+      expect.objectContaining({ declarationName: 'extra', status: 'extra' }),
+      expect.objectContaining({ declarationName: 'section', dependencyType: 'devDependencies', status: 'missing' }),
+      expect.objectContaining({ declarationName: 'section', dependencyType: 'dependencies', status: 'extra' }),
+    ]));
+    const absentRootMetadata = parsePackageLockText('{"lockfileVersion":3,"packages":{"":{"dependencies":{"exact":"1.0.0"}}}}', 'lock');
+    expect(analyzeDependencies(manifest, absentRootMetadata).rootIdentity?.status).toBe('unchecked');
+    const mismatchedRoot = parsePackageLockText('{"lockfileVersion":3,"packages":{"":{"name":"root","version":"2.0.0"}}}', 'lock');
+    expect(analyzeDependencies(manifest, mismatchedRoot).rootIdentity?.status).toBe('mismatched');
+  });
+
   it('registers the eight specified rules and risk weights', () => {
     expect(DEPENDENCY_DETECTION_RULES.map((rule) => [rule.id, rule.severity, rule.weight])).toEqual([
       ['DEP-001', 'low', 5], ['DEP-002', 'low', 5], ['DEP-003', 'medium', 10],
@@ -434,6 +612,25 @@ describe('dependency detection rules', () => {
     })).toThrow('Typosquatting comparison work exceeds');
   });
 
+  it('accepts the exact typosquatting comparison work budget and rejects one additional unit', () => {
+    const references = Array.from({ length: 512 }, (_, index) => `reference-${String(index).padStart(3, '0')}`);
+    references[116] = 'react';
+    const makeManifest = (count: number): DependencyManifest => {
+      const declarations: DependencyDeclaration[] = Array.from({ length: count - 1 }, (_, index) => ({
+        name: `pkg-${String(index).padStart(5, '0')}`, specifier: '1.0.0', type: 'dependencies',
+        sourceIdentity: 'manifest', classification: { kind: 'exact-version', original: '1.0.0' },
+      }));
+      declarations.push({ name: 'reac', specifier: '1.0.0', type: 'dependencies', sourceIdentity: 'manifest',
+        classification: { kind: 'exact-version', original: '1.0.0' } });
+      return { sourceIdentity: 'manifest', declarations,
+        counts: { dependencies: count, devDependencies: 0, peerDependencies: 0, optionalDependencies: 0 } };
+    };
+    expect(analyzeDependencies(makeManifest(19_532), undefined, { typosquattingReferenceNames: references }).findings)
+      .toHaveLength(1);
+    expect(() => analyzeDependencies(makeManifest(19_533), undefined, { typosquattingReferenceNames: references }))
+      .toThrow('Typosquatting comparison work exceeds');
+  });
+
   it('permits exactly the dependency rule invocation limit and rejects the next callback', () => {
     const declarations: Record<string, string> = {};
     for (let index = 0; index < MAX_DEPENDENCY_DECLARATIONS; index += 1) declarations[`direct-${index}`] = '1.0.0';
@@ -489,7 +686,7 @@ describe('dependency detection rules', () => {
     }));
     const baseTotal = declarations.reduce((total, declaration) => total + rule.id.length + rule.name.length +
       rule.description.length + rule.severity.length + 'dependency'.length + declaration.name.length +
-      declaration.specifier.length + declaration.type.length, 0);
+      declaration.specifier.length + declaration.type.length + 'manifest'.length, 0);
     const perPath = Math.floor((MAX_DEPENDENCY_FINDING_TEXT_LENGTH - baseTotal) / count);
     const remainder = MAX_DEPENDENCY_FINDING_TEXT_LENGTH - baseTotal - perPath * count;
     const sizedDeclarations = declarations.map((declaration, index): DependencyDeclaration => ({
@@ -547,7 +744,7 @@ describe('dependency risk integration', () => {
       dependencyName: 'local',
       specifier: 'file:../local',
       dependencyType: 'dependencies' as const,
-      sourceIdentity: 'package.json',
+      sourceIdentity: 'package.json', scope: 'manifest' as const,
     };
     const other = { ...dependency, ruleId: 'DEP-001' as const, name: 'Unrestricted range', specifier: '*' };
     const common = { lifecycleFindings: [], javascriptFindings: [], obfuscationFindings: [] };
@@ -584,6 +781,25 @@ describe('dependency CLI mode', () => {
     expect(result.stdout).toContain('DEPENDENCY SECURITY FINDINGS');
     expect(result.stdout).toContain('Malware verdict: Unknown');
   });
+
+  it('separates incompatible and stale lock findings from the primary risk score', tempDirectory(async (directory) => {
+    const manifestPath = join(directory, 'package.json');
+    const lockPath = join(directory, 'package-lock.json');
+    writeFileSync(manifestPath, JSON.stringify({ dependencies: { foo: 'file:../local' } }));
+    writeFileSync(lockPath, JSON.stringify({ lockfileVersion: 3, packages: {
+      '': { dependencies: { foo: 'file:../local' } },
+      'node_modules/foo': { version: '1.0.0', resolved: 'https://evil.example.test/foo.tgz' },
+      'node_modules/stale': { version: '9.9.9', resolved: 'https://evil.example.test/stale.tgz' },
+    } }));
+    const result = await captureCli(['--deps', manifestPath, '--lockfile', lockPath]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('ACTIVE DEPENDENCY SECURITY FINDINGS');
+    expect(result.stdout).toContain('UNREACHABLE LOCKFILE SECURITY FINDINGS');
+    expect(result.stdout).toContain('unreachable-lockfile');
+    expect(result.stdout).toContain('Primary risk score scope: manifest findings and confirmed reachable lockfile findings.');
+    expect(result.stdout).toContain('Risk score: 5/100');
+    expect(result.stdout).toContain('Analysis completeness: partial');
+  }));
 
   it.each([
     [['--deps'], 2],

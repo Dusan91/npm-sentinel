@@ -294,7 +294,7 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
         : origin === 'obfuscation'
           ? ['ruleId', 'name', 'description', 'severity', 'category', 'filePath', 'nodeType', 'location', 'matchedSource', 'evidence']
           : ['ruleId', 'name', 'description', 'severity', 'category', 'dependencyName', 'specifier', 'dependencyType', 'sourceIdentity'];
-    const optionalKeys = origin === 'dependency' ? ['installedPath', 'resolved', 'relatedReference'] : [];
+    const optionalKeys = origin === 'dependency' ? ['installedPath', 'resolved', 'relatedReference', 'scope'] : [];
     const rawRecord = requireRecordShape(rawFinding, requiredKeys, optionalKeys, `Risk ${origin} finding`);
 
     const ruleId = addText(requireString(readOwnDataProperty(rawRecord, 'ruleId', `Risk ${origin} finding`), 'ruleId'));
@@ -331,6 +331,7 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
     let installedPath: string | undefined;
     let resolved: string | undefined;
     let relatedReference: string | undefined;
+    let dependencyScope: RiskFinding['dependencyScope'];
 
     if (origin === 'lifecycle') {
       if (optionalFilePath !== undefined) {
@@ -359,7 +360,13 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
           const fieldValue = addText(descriptor.value);
           if (key === 'installedPath') installedPath = fieldValue;
           else if (key === 'resolved') resolved = fieldValue;
-          else relatedReference = fieldValue;
+          else if (key === 'relatedReference') relatedReference = fieldValue;
+          else {
+            if (fieldValue !== 'manifest' && fieldValue !== 'reachable-lockfile' && fieldValue !== 'unreachable-lockfile') {
+              throw new Error('Risk dependency finding scope is invalid.');
+            }
+            dependencyScope = fieldValue;
+          }
         }
       }
     } else {
@@ -397,6 +404,7 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
       ...(installedPath === undefined ? {} : { installedPath }),
       ...(resolved === undefined ? {} : { resolved }),
       ...(relatedReference === undefined ? {} : { relatedReference }),
+      ...(dependencyScope === undefined ? {} : { dependencyScope }),
     };
     normalized.push(normalizedFinding);
   };

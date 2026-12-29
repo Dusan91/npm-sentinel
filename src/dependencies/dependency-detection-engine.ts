@@ -14,6 +14,7 @@ import type {
   DependencyDeclaration,
   DependencyDetectionContext,
   DependencyDetectionRule,
+  DependencyConsistencyResult,
   DependencyManifest,
   DependencySecurityFinding,
   DependencyType,
@@ -135,7 +136,7 @@ function findingTextLength(finding: DependencySecurityFinding): number {
     finding.severity.length + finding.category.length + finding.dependencyName.length +
     finding.specifier.length + finding.dependencyType.length + finding.sourceIdentity.length +
     (finding.installedPath?.length ?? 0) + (finding.resolved?.length ?? 0) +
-    (finding.relatedReference?.length ?? 0);
+    (finding.relatedReference?.length ?? 0) + finding.scope.length;
 }
 
 function runRules(
@@ -179,6 +180,7 @@ function declarationContext(
     referenceNames: options.referenceNames,
     registryHosts: options.registryHosts,
     consumeTypoWork,
+    scope: 'manifest',
   };
 }
 
@@ -187,6 +189,7 @@ function lockPackageContext(
   sourceIdentity: string,
   options: NormalizedOptions,
   consumeTypoWork: () => void,
+  scope: 'reachable-lockfile' | 'unreachable-lockfile',
 ): DependencyDetectionContext {
   const dependencyType: DependencyType = dependencyTypeFromLockMetadata(record);
   return {
@@ -198,7 +201,55 @@ function lockPackageContext(
     referenceNames: options.referenceNames,
     registryHosts: options.registryHosts,
     consumeTypoWork,
+    scope,
   };
+}
+
+function compareManifestAndLockfile(manifest: DependencyManifest, lockfile: ParsedLockfile): DependencyConsistencyResult[] {
+  const sectionMaps = new Map<DependencyType, ReadonlyMap<string, string>>([
+    ['dependencies', lockfile.root.dependencies],
+    ['devDependencies', lockfile.root.devDependencies ?? new Map()],
+    ['peerDependencies', lockfile.root.peerDependencies ?? new Map()],
+    ['optionalDependencies', lockfile.root.optionalDependencies],
+  ]);
+  const declaredSections = new Set(lockfile.root.declarationSections ?? []);
+  const manifestByKey = new Map(manifest.declarations.map((item) => [`${item.type}\0${item.name}`, item]));
+  const lockByKey = new Map<string, { type: DependencyType; name: string; specifier: string }>();
+  for (const [type, dependencies] of sectionMaps) {
+    for (const [name, specifier] of dependencies) lockByKey.set(`${type}\0${name}`, { type, name, specifier });
+  }
+  const results: DependencyConsistencyResult[] = [];
+  for (const declaration of manifest.declarations) {
+    const key = `${declaration.type}\0${declaration.name}`;
+    const locked = lockByKey.get(key);
+    if (locked === undefined) {
+      const sectionPresent = declaredSections.has(declaration.type);
+      results.push({ declarationName: declaration.name, dependencyType: declaration.type,
+        manifestSpecifier: declaration.specifier, status: sectionPresent ? 'missing' : 'unchecked',
+        ...(sectionPresent ? {} : { reason: 'lockfile root does not provide this dependency section' }) });
+      continue;
+    }
+    if (locked.specifier !== declaration.specifier) {
+      results.push({ declarationName: declaration.name, dependencyType: declaration.type,
+        manifestSpecifier: declaration.specifier, lockfileSpecifier: locked.specifier, status: 'mismatched',
+        reason: 'manifest and lockfile root specifiers differ' });
+      continue;
+    }
+    const kind = declaration.classification.kind;
+    const status = kind === 'exact-version' ? 'matched'
+      : ['version-range', 'unrestricted-range', 'registry-tag'].includes(kind) ? 'unchecked' : 'unsupported';
+    results.push({ declarationName: declaration.name, dependencyType: declaration.type,
+      manifestSpecifier: declaration.specifier, lockfileSpecifier: locked.specifier, status,
+      ...(status === 'unchecked' ? { reason: 'specifier equality does not verify installed version compatibility' }
+        : status === 'unsupported' ? { reason: 'specifier source or alias semantics are not verified' } : {}) });
+  }
+  for (const locked of lockByKey.values()) {
+    if (!manifestByKey.has(`${locked.type}\0${locked.name}`)) {
+      results.push({ declarationName: locked.name, dependencyType: locked.type,
+        lockfileSpecifier: locked.specifier, status: 'extra', reason: 'lockfile root declaration is absent from manifest' });
+    }
+  }
+  return results;
 }
 
 /** Run dependency rules over normalized declarations and optional lock records. */
@@ -212,33 +263,57 @@ export function analyzeDependencies(
   const state = { invocations: 0, rawFindings: 0, findingTextLength: 0 };
   const consumeTypoWork = createTypoWorkBudget();
   const findings: DependencySecurityFinding[] = [];
+  const activeFindings: DependencySecurityFinding[] = [];
+  const unreachableFindings: DependencySecurityFinding[] = [];
   const declarationRules = DEPENDENCY_DETECTION_RULES.slice(0, 6);
   const lockRules = DEPENDENCY_DETECTION_RULES.slice(5);
-  const directLockIdentities = new Set(
-    graph?.edges.filter((edge) => edge.from.startsWith('root:') && edge.to !== null).map((edge) => edge.to) ?? [],
-  );
-
   for (const declaration of manifest.declarations) {
-    findings.push(...runRules(declarationRules, declarationContext(declaration, options, consumeTypoWork), state));
+    const matches = runRules(declarationRules, declarationContext(declaration, options, consumeTypoWork), state);
+    findings.push(...matches);
+    activeFindings.push(...matches);
   }
   if (lockfile !== undefined) {
     for (const record of lockfile.packages) {
       const identity = `lock:${record.installedPath}`;
-      const packageRules = directLockIdentities.has(identity)
-        ? DEPENDENCY_DETECTION_RULES.slice(6)
-        : lockRules;
-      findings.push(...runRules(
+      const reachable = graph?.reachableInstalledPaths.has(record.installedPath) ?? false;
+      const packageRules = reachable && graph?.edges.some((edge) => edge.to === identity && edge.from.startsWith('root:'))
+        ? DEPENDENCY_DETECTION_RULES.slice(6) : lockRules;
+      const scope = reachable ? 'reachable-lockfile' : 'unreachable-lockfile';
+      const matches = runRules(
         packageRules,
-        lockPackageContext(record, lockfile.sourceIdentity, options, consumeTypoWork),
+        lockPackageContext(record, lockfile.sourceIdentity, options, consumeTypoWork, scope),
         state,
-      ));
+      );
+      findings.push(...matches);
+      (reachable ? activeFindings : unreachableFindings).push(...matches);
     }
   }
+  const consistency = lockfile === undefined ? [] : compareManifestAndLockfile(manifest, lockfile);
+  const rootIdentity = lockfile === undefined ? undefined : {
+    status: (manifest.name !== undefined && lockfile.root.name !== undefined && manifest.name !== lockfile.root.name) ||
+      (manifest.version !== undefined && lockfile.root.version !== undefined && manifest.version !== lockfile.root.version)
+      ? 'mismatched' as const
+      : manifest.name !== undefined && lockfile.root.name !== undefined || manifest.version !== undefined && lockfile.root.version !== undefined
+        ? 'matched' as const : 'unchecked' as const,
+    ...(manifest.name === undefined ? {} : { manifestName: manifest.name }),
+    ...(lockfile.root.name === undefined ? {} : { lockfileName: lockfile.root.name }),
+    ...(manifest.version === undefined ? {} : { manifestVersion: manifest.version }),
+    ...(lockfile.root.version === undefined ? {} : { lockfileVersion: lockfile.root.version }),
+  };
   return {
     manifest,
     ...(lockfile === undefined ? {} : { lockfile }),
     ...(graph === undefined ? {} : { graph }),
     findings,
+    activeFindings,
+    unreachableFindings,
+    consistency,
+    ...(rootIdentity === undefined ? {} : { rootIdentity }),
+    analysisCompleteness: graph === undefined || graph.unresolvedCount > 0 || unreachableFindings.length > 0 ||
+      (lockfile !== undefined && graph !== undefined && graph.reachableInstalledPaths.size < lockfile.packages.length) ||
+      consistency.some((entry) => entry.status !== 'matched') ||
+      (rootIdentity !== undefined && rootIdentity.status !== 'matched')
+      ? 'partial' : 'complete',
     declarationCount: manifest.declarations.length,
     countsByType: manifest.counts,
   };

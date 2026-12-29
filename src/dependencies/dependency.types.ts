@@ -35,6 +35,8 @@ export interface DependencyDeclaration {
 
 export interface DependencyManifest {
   readonly sourceIdentity: string;
+  readonly name?: string;
+  readonly version?: string;
   readonly declarations: readonly DependencyDeclaration[];
   readonly counts: Readonly<Record<DependencyType, number>>;
 }
@@ -47,6 +49,7 @@ export interface LockPackageRecord {
   /** Preserved lock metadata; presence does not prove authenticity or integrity. */
   readonly integrity?: string;
   readonly dependencies: ReadonlyMap<string, string>;
+  readonly devDependencies?: ReadonlyMap<string, string>;
   readonly peerDependencies?: ReadonlyMap<string, string>;
   readonly optionalDependencies: ReadonlyMap<string, string>;
   readonly dev: boolean;
@@ -55,6 +58,7 @@ export interface LockPackageRecord {
   readonly link: boolean;
   readonly inBundle: boolean;
   readonly hasInstallScript: boolean;
+  readonly declarationSections?: readonly DependencyType[];
 }
 
 export interface ParsedLockfile {
@@ -86,7 +90,11 @@ export interface DependencyGraphEdge {
   readonly dependencyType?: DependencyType;
   readonly declaredSpecifier?: string;
   readonly unresolved: boolean;
-  readonly reason?: 'missing-lock-entry' | 'ambiguous-resolution' | 'unsupported-specifier';
+  readonly candidateInstalledPath?: string;
+  readonly sourceCompatibility: 'compatible' | 'incompatible' | 'unverified' | 'unsupported';
+  readonly versionCompatibility: 'matched' | 'mismatched' | 'unchecked' | 'not-applicable';
+  readonly reason?: 'missing-lock-entry' | 'ambiguous-resolution' | 'unsupported-specifier' |
+    'unsupported-source' | 'unsupported-workspace' | 'missing-source-metadata' | 'incompatible-source' | 'version-mismatch' | 'unsupported-link';
 }
 
 export interface DependencyGraph {
@@ -96,6 +104,7 @@ export interface DependencyGraph {
   readonly transitiveDependencyCount: number;
   readonly unresolvedCount: number;
   readonly traversalWork: number;
+  readonly reachableInstalledPaths: ReadonlySet<string>;
 }
 
 export type DependencyRuleId =
@@ -121,6 +130,24 @@ export interface DependencySecurityFinding {
   readonly installedPath?: string;
   readonly resolved?: string;
   readonly relatedReference?: string;
+  readonly scope: 'manifest' | 'reachable-lockfile' | 'unreachable-lockfile';
+}
+
+export interface DependencyConsistencyResult {
+  readonly declarationName: string;
+  readonly dependencyType: DependencyType;
+  readonly manifestSpecifier?: string;
+  readonly lockfileSpecifier?: string;
+  readonly status: 'matched' | 'mismatched' | 'unchecked' | 'unsupported' | 'missing' | 'extra';
+  readonly reason?: string;
+}
+
+export interface DependencyRootIdentityResult {
+  readonly status: 'matched' | 'mismatched' | 'unchecked';
+  readonly manifestName?: string;
+  readonly lockfileName?: string;
+  readonly manifestVersion?: string;
+  readonly lockfileVersion?: string;
 }
 
 export interface DependencyDetectionContext {
@@ -133,6 +160,7 @@ export interface DependencyDetectionContext {
   readonly referenceNames: readonly string[];
   readonly registryHosts: ReadonlySet<string>;
   readonly consumeTypoWork: () => void;
+  readonly scope: 'manifest' | 'reachable-lockfile' | 'unreachable-lockfile';
 }
 
 export interface DependencyDetectionRule {
@@ -154,6 +182,11 @@ export interface DependencyAnalysisResult {
   readonly lockfile?: ParsedLockfile;
   readonly graph?: DependencyGraph;
   readonly findings: readonly DependencySecurityFinding[];
+  readonly activeFindings: readonly DependencySecurityFinding[];
+  readonly unreachableFindings: readonly DependencySecurityFinding[];
+  readonly consistency: readonly DependencyConsistencyResult[];
+  readonly rootIdentity?: DependencyRootIdentityResult;
+  readonly analysisCompleteness: 'complete' | 'partial';
   readonly declarationCount: number;
   readonly countsByType: Readonly<Record<DependencyType, number>>;
 }

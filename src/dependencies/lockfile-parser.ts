@@ -115,8 +115,11 @@ function parsePackageRecord(installedPath: string, value: unknown, budget: LockP
   const resolved = optionalString(value, 'resolved', location);
   const integrity = optionalString(value, 'integrity', location);
   const dependencies = parseDeclarationMap(value.dependencies, 'dependencies', location, budget);
+  const devDependencies = parseDeclarationMap(value.devDependencies, 'devDependencies', location, budget);
   const peerDependencies = parseDeclarationMap(value.peerDependencies, 'peerDependencies', location, budget);
   const optionalDependencies = parseDeclarationMap(value.optionalDependencies, 'optionalDependencies', location, budget);
+  const declarationSections = (['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const)
+    .filter((section) => Object.getOwnPropertyDescriptor(value, section) !== undefined);
   return {
     installedPath,
     ...(packageName === undefined ? {} : { name: packageName }),
@@ -124,8 +127,10 @@ function parsePackageRecord(installedPath: string, value: unknown, budget: LockP
     ...(resolved === undefined ? {} : { resolved }),
     ...(integrity === undefined ? {} : { integrity }),
     dependencies,
+    devDependencies,
     peerDependencies,
     optionalDependencies,
+    declarationSections,
     dev: optionalBoolean(value, 'dev', location),
     optional: optionalBoolean(value, 'optional', location),
     devOptional: optionalBoolean(value, 'devOptional', location),
@@ -136,6 +141,7 @@ function parsePackageRecord(installedPath: string, value: unknown, budget: LockP
 }
 
 export function parsePackageLockText(text: string, sourceIdentity: string): ParsedLockfile {
+  // Lock text has a UTF-8 byte ceiling; package field limits are UTF-16 units.
   if (Buffer.byteLength(text, 'utf8') > MAX_DEPENDENCY_LOCKFILE_BYTES) {
     throw new Error(`Dependency lockfile exceeds the ${MAX_DEPENDENCY_LOCKFILE_BYTES}-byte size limit.`);
   }

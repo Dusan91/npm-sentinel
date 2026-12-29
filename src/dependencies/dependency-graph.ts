@@ -121,11 +121,25 @@ export function buildDependencyGraph(
   ): string | undefined => {
     consume();
     const classification = classifyDependencySpecifier(specifier);
+    const effectiveClassification = effectiveDependencyClassification(classification);
+    const registrySpecifier = ['exact-version', 'version-range', 'unrestricted-range', 'registry-tag']
+      .includes(effectiveClassification.kind);
     if (classification.kind === 'unknown') {
       addEdge({ from: fromIdentity, to: null, dependencyName: name,
         ...(type === undefined ? {} : { dependencyType: type }),
         ...(specifier.length === 0 ? {} : { declaredSpecifier: specifier }),
-        unresolved: true, reason: 'unsupported-specifier' });
+        unresolved: true, sourceCompatibility: 'unsupported', versionCompatibility: 'not-applicable', reason: 'unsupported-specifier' });
+      return undefined;
+    }
+    if (!registrySpecifier) {
+      const candidate = resolveFromLocation(fromPath, name, packageByPath, consume);
+      const unsupportedReason = classification.kind === 'workspace-reference'
+        ? candidate?.record.link === true ? 'unsupported-link' : 'unsupported-workspace'
+        : candidate?.record.link === true ? 'unsupported-link' : 'unsupported-source';
+      addEdge({ from: fromIdentity, to: null, dependencyName: name,
+        ...(type === undefined ? {} : { dependencyType: type }), declaredSpecifier: specifier,
+        unresolved: true, ...(candidate === undefined ? {} : { candidateInstalledPath: candidate.path }),
+        sourceCompatibility: 'unsupported', versionCompatibility: 'not-applicable', reason: unsupportedReason });
       return undefined;
     }
     const resolved = resolveFromLocation(fromPath, name, packageByPath, consume);
@@ -133,28 +147,56 @@ export function buildDependencyGraph(
       addEdge({ from: fromIdentity, to: null, dependencyName: name,
         ...(type === undefined ? {} : { dependencyType: type }),
         ...(specifier.length === 0 ? {} : { declaredSpecifier: specifier }),
-        unresolved: true, reason: 'missing-lock-entry' });
+        unresolved: true, sourceCompatibility: 'unverified', versionCompatibility: 'unchecked', reason: 'missing-lock-entry' });
       return undefined;
     }
     const expectedPackageName = classification.kind === 'npm-alias' ? classification.aliasTarget : name;
     const installedVersion = resolved.record.version;
-    const effectiveClassification = effectiveDependencyClassification(classification);
     const exactSpecifier = classification.kind === 'npm-alias'
       ? classification.aliasSpecifier
       : specifier.trim();
-    if ((expectedPackageName !== undefined && resolved.record.name !== undefined &&
-        resolved.record.name !== expectedPackageName) ||
-      (effectiveClassification.kind === 'exact-version' && installedVersion !== exactSpecifier)) {
+    if (resolved.record.link) {
       addEdge({ from: fromIdentity, to: null, dependencyName: name,
         ...(type === undefined ? {} : { dependencyType: type }), declaredSpecifier: specifier,
-        unresolved: true, reason: 'ambiguous-resolution' });
+        unresolved: true, candidateInstalledPath: resolved.path, sourceCompatibility: 'unsupported',
+        versionCompatibility: 'unchecked', reason: 'unsupported-link' });
+      return undefined;
+    }
+    if (resolved.record.resolved === undefined) {
+      addEdge({ from: fromIdentity, to: null, dependencyName: name,
+        ...(type === undefined ? {} : { dependencyType: type }), declaredSpecifier: specifier,
+        unresolved: true, candidateInstalledPath: resolved.path, sourceCompatibility: 'unverified',
+        versionCompatibility: 'unchecked', reason: 'missing-source-metadata' });
+      return undefined;
+    }
+    let registryArchive = false;
+    if (classifyDependencySpecifier(resolved.record.resolved).kind === 'remote-archive') {
+      try {
+        const url = new URL(resolved.record.resolved);
+        registryArchive = (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname.length > 0;
+      } catch { registryArchive = false; }
+    }
+    if (!registryArchive || (expectedPackageName !== undefined && resolved.record.name !== expectedPackageName)) {
+      addEdge({ from: fromIdentity, to: null, dependencyName: name,
+        ...(type === undefined ? {} : { dependencyType: type }), declaredSpecifier: specifier,
+        unresolved: true, candidateInstalledPath: resolved.path, sourceCompatibility: 'incompatible',
+        versionCompatibility: 'unchecked', reason: 'incompatible-source' });
+      return undefined;
+    }
+    const exact = effectiveClassification.kind === 'exact-version';
+    if (exact && installedVersion !== exactSpecifier) {
+      addEdge({ from: fromIdentity, to: null, dependencyName: name,
+        ...(type === undefined ? {} : { dependencyType: type }), declaredSpecifier: specifier,
+        unresolved: true, candidateInstalledPath: resolved.path, sourceCompatibility: 'compatible',
+        versionCompatibility: 'mismatched', reason: 'version-mismatch' });
       return undefined;
     }
     const targetIdentity = `lock:${resolved.path}`;
     addEdge({ from: fromIdentity, to: targetIdentity, dependencyName: name,
       ...(type === undefined ? {} : { dependencyType: type }),
       ...(specifier.length === 0 ? {} : { declaredSpecifier: specifier }),
-      unresolved: false });
+      unresolved: false, candidateInstalledPath: resolved.path, sourceCompatibility: 'compatible',
+      versionCompatibility: exact ? 'matched' : 'unchecked' });
     if (isDirect) directNodes.add(targetIdentity);
     return targetIdentity;
   };
@@ -197,5 +239,6 @@ export function buildDependencyGraph(
     transitiveDependencyCount: reachableTransitive.size,
     unresolvedCount: edges.reduce((count, edge) => count + (edge.unresolved ? 1 : 0), 0),
     traversalWork,
+    reachableInstalledPaths: new Set([...visited].map((identity) => identity.slice('lock:'.length))),
   };
 }
