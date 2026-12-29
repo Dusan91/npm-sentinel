@@ -18,8 +18,18 @@ import { parseDependencyManifestText } from './dependencies/dependency-normalize
 import { parsePackageLockText } from './dependencies/lockfile-parser.js';
 import { analyzeDependencies as runDependencyAnalysis } from './dependencies/dependency-detection-engine.js';
 import type { DependencyAnalysisResult, DependencyGraphEdge } from './dependencies/dependency.types.js';
+import { hashArtifact } from './integrity/integrity-hasher.js';
+import { analyzeIntegrity } from './integrity/integrity-detection-engine.js';
+import {
+  verifyIntegrity,
+  MAX_INTEGRITY_IDENTITY_LENGTH,
+  MAX_INTEGRITY_LOCKFILE_PACKAGE_PATH_LENGTH,
+  MAX_INTEGRITY_METADATA_SOURCES,
+} from './integrity/integrity-verifier.js';
+import type { ExpectedIntegrityMetadata } from './integrity/integrity.types.js';
+import { parseIntegrityMetadata, MAX_INTEGRITY_METADATA_LENGTH } from './integrity/integrity-metadata-parser.js';
 
-const TOOL_NAME = 'NPM SENTINEL v0.6.0';
+const TOOL_NAME = 'NPM SENTINEL v0.7.0';
 const LIFECYCLE_NAMES = ['preinstall', 'install', 'postinstall'] as const;
 const USAGE = [
   'Usage:',
@@ -28,6 +38,9 @@ const USAGE = [
   '  npm-sentinel --deps <path-to-package.json> --lockfile <path-to-package-lock.json>',
   '  npm-sentinel --js <path-to-javascript-file>',
   '  npm-sentinel --js <path-to-javascript-file> --script',
+  '  npm-sentinel --hash <path-to-package-artifact>',
+  '  npm-sentinel --integrity <path-to-package-artifact> --expected <SRI_METADATA>',
+  '  npm-sentinel --integrity <path-to-package-artifact> --lockfile <package-lock.json> --package-path <installed-path>',
 ].join('\n');
 
 function sanitizeTerminalText(value: string): string {
@@ -293,7 +306,139 @@ async function analyzeDependencyFiles(manifestPath: string, lockfilePath?: strin
   console.log('Malware verdict: Unknown');
 }
 
+async function analyzeIntegrityArtifact(
+  artifactPath: string,
+  expectedSources: readonly ExpectedIntegrityMetadata[],
+  hashOnly: boolean,
+): Promise<void> {
+  if (expectedSources.length > MAX_INTEGRITY_METADATA_SOURCES) throw new Error('Integrity metadata source count exceeds its configured limit.');
+  for (const source of expectedSources) {
+    if (source.identity.length === 0 || source.identity.length > MAX_INTEGRITY_IDENTITY_LENGTH) {
+      throw new Error('Integrity metadata identity exceeds its configured limit.');
+    }
+    if (source.metadata !== undefined) {
+      if (source.metadata.length > MAX_INTEGRITY_METADATA_LENGTH) {
+        throw new Error(`Integrity metadata exceeds the ${MAX_INTEGRITY_METADATA_LENGTH}-code-unit limit.`);
+      }
+      parseIntegrityMetadata(source.metadata);
+    }
+  }
+  const hashes = await hashArtifact(artifactPath);
+  const result = analyzeIntegrity(verifyIntegrity(hashes, expectedSources));
+  const riskAssessment = assessRisk({
+    lifecycleFindings: [],
+    javascriptFindings: [],
+    obfuscationFindings: [],
+    integrityFindings: result.findings,
+  });
+
+  console.log(TOOL_NAME);
+  console.log(`Analysis mode: ${hashOnly ? 'Artifact Hash' : 'Package Integrity'}`);
+  console.log(`Artifact: ${sanitizeTerminalText(resolve(artifactPath))}`);
+  console.log(`Artifact size: ${result.verification.artifactSize} bytes`);
+  console.log('Calculated digests:');
+  for (const digest of result.verification.digests) {
+    console.log(`  ${digest.algorithm}: ${digest.hex}`);
+    console.log(`  ${digest.algorithm} Base64: ${digest.base64}`);
+  }
+  if (hashOnly) {
+    console.log('Verification status: unverified (hash-only; no expected metadata supplied)');
+  } else {
+    for (const entry of result.verification.entries) {
+      console.log(`Expected metadata source: ${sanitizeTerminalText(entry.identity)}`);
+      console.log(`Expected integrity metadata: ${sanitizeTerminalText(expectedSources.find((source) => source.identity === entry.identity)?.metadata ?? '(missing)')}`);
+      console.log(`Metadata source status: ${sanitizeTerminalText(entry.status)}`);
+    }
+    console.log(`Verification status: ${sanitizeTerminalText(result.verification.status)}`);
+  }
+  console.log(`Integrity findings: ${result.findings.length}`);
+  for (const finding of result.findings) {
+    console.log(`Rule ID: ${sanitizeTerminalText(finding.ruleId)}`);
+    console.log(`Severity: ${sanitizeTerminalText(finding.severity.toUpperCase())}`);
+    console.log(`Name: ${sanitizeTerminalText(finding.name)}`);
+    console.log(`Description: ${sanitizeTerminalText(finding.description)}`);
+    console.log(`Artifact identity: ${sanitizeTerminalText(finding.artifactIdentity)}`);
+    console.log(`Expected metadata identity: ${sanitizeTerminalText(finding.expectedMetadataIdentity)}`);
+    for (const conflict of finding.conflictEvidence ?? []) {
+      console.log(`Conflict algorithm: ${sanitizeTerminalText(conflict.algorithm)}`);
+      console.log(`Conflicting metadata sources: ${conflict.sourceIdentities.map(sanitizeTerminalText).join(', ')}`);
+    }
+  }
+  printRiskAssessment(riskAssessment);
+  console.log('A matching digest confirms only byte agreement with supplied metadata; it does not establish publisher authenticity or malware safety.');
+  console.log('Supported SRI subset: whitespace-separated SHA-256, SHA-384, and SHA-512 tokens without SRI options; MD5 and SHA-1 are reported as weak and never used as successful verification.');
+  console.log('Artifacts are read as raw bytes and are never extracted, installed, or executed.');
+  console.log('Malware verdict: Unknown');
+}
+
+async function expectedIntegrityFromLockfile(lockfilePath: string, packagePath: string): Promise<ExpectedIntegrityMetadata> {
+  if (packagePath.length === 0 || packagePath.length > MAX_INTEGRITY_LOCKFILE_PACKAGE_PATH_LENGTH ||
+    packagePath.startsWith('/') || packagePath.includes('\\') || packagePath.split('/').some((part) => part === '' || part === '.' || part === '..')) {
+    throw new Error('Selected lockfile package path is invalid.');
+  }
+  const identity = `lockfile:${resolve(lockfilePath)}#${packagePath}`;
+  if (identity.length > MAX_INTEGRITY_IDENTITY_LENGTH) throw new Error('Selected lockfile package identity exceeds the integrity identity limit.');
+  const bytes = await readBoundedDependencyFile(lockfilePath, MAX_DEPENDENCY_LOCKFILE_BYTES, 'Dependency lockfile');
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (error) {
+    throw new Error(`Dependency lockfile is not valid UTF-8: ${lockfilePath}`, { cause: error });
+  }
+  const lockfile = parsePackageLockText(text, lockfilePath);
+  const matches = lockfile.packages.filter((record) => record.installedPath === packagePath);
+  if (matches.length === 0) throw new Error(`No lockfile package record matches ${packagePath}.`);
+  if (matches.length !== 1 || matches[0]?.name === undefined) throw new Error(`Lockfile package identity is missing or ambiguous: ${packagePath}.`);
+  return { identity, ...(matches[0].integrity === undefined ? {} : { metadata: matches[0].integrity }) };
+}
+
 export async function runCli(args: readonly string[] = process.argv.slice(2)): Promise<void> {
+  if (args[0] === '--hash') {
+    const artifactPath = args[1];
+    if (artifactPath === undefined || artifactPath.length === 0 || artifactPath.startsWith('-') || args.length !== 2) {
+      invalidArguments();
+      return;
+    }
+    try {
+      await analyzeIntegrityArtifact(artifactPath, [], true);
+      process.exitCode = 0;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (args[0] === '--integrity') {
+    const artifactPath = args[1];
+    const option = args[2];
+    const optionValue = args[3];
+    const secondOption = args[4];
+    const secondValue = args[5];
+    const explicitExpected = args.length === 4 && option === '--expected' && optionValue !== undefined;
+    const lockExpected = args.length === 6 && option === '--lockfile' && optionValue !== undefined &&
+      optionValue.length > 0 && !optionValue.startsWith('-') && secondOption === '--package-path' &&
+      secondValue !== undefined && secondValue.length > 0;
+    if (artifactPath === undefined || artifactPath.length === 0 || artifactPath.startsWith('-') ||
+      (!explicitExpected && !lockExpected)) {
+      invalidArguments();
+      return;
+    }
+    try {
+      const expectedSources = explicitExpected
+        ? [{ identity: 'cli:--expected', metadata: optionValue! }]
+        : [await expectedIntegrityFromLockfile(optionValue!, secondValue!)];
+      await analyzeIntegrityArtifact(artifactPath, expectedSources, false);
+      process.exitCode = 0;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (args[0] === '--deps') {
     const manifestPath = args[1];
     const lockOption = args[2];

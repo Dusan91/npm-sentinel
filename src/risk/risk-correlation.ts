@@ -66,6 +66,13 @@ function findingIdentity(finding: RiskFinding & { readonly filePath: string }): 
     finding.resolved ?? null,
     finding.relatedReference ?? null,
     finding.dependencyScope ?? null,
+    finding.artifactIdentity ?? null,
+    finding.expectedMetadataIdentity ?? null,
+    finding.integrityStatus ?? null,
+    finding.integrityAlgorithm ?? null,
+    finding.expectedDigest ?? null,
+    finding.actualDigest ?? null,
+    finding.conflictEvidence ?? null,
   ]);
 }
 

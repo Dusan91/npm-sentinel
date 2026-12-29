@@ -151,7 +151,7 @@ function withTemporaryDirectory(run: (directory: string) => Promise<void>): () =
 }
 
 describe('risk weights and classification', () => {
-  it('exports all twelve immutable heuristic rule weights', () => {
+  it('exports all eighteen immutable heuristic rule weights', () => {
     expect(RISK_WEIGHTS).toEqual({
       'NPM-001': 15,
       'NPM-002': 15,
@@ -173,6 +173,12 @@ describe('risk weights and classification', () => {
       'DEP-006': 20,
       'DEP-007': 5,
       'DEP-008': 20,
+      'INT-001': 70,
+      'INT-002': 15,
+      'INT-003': 15,
+      'INT-004': 5,
+      'INT-005': 30,
+      'INT-006': 15,
     });
     expect(Object.isFrozen(RISK_WEIGHTS)).toBe(true);
   });
@@ -644,7 +650,7 @@ describe('risk assessment CLI integration', () => {
     writeFileSync(packagePath, JSON.stringify({ scripts: { postinstall: command } }));
     const result = await captureCli([packagePath]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('NPM SENTINEL v0.6.0');
+    expect(result.stdout).toContain('NPM SENTINEL v0.7.0');
     expect(result.stdout).toContain('SECURITY FINDINGS');
     expect(result.stdout).toContain('RISK ASSESSMENT');
     expect(result.stdout).toContain('Risk score: 15/100');
@@ -658,7 +664,7 @@ describe('risk assessment CLI integration', () => {
     writeFileSync(sourcePath, "eval(atob('inert'));\n");
     const result = await captureCli(['--js', sourcePath]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('NPM SENTINEL v0.6.0');
+    expect(result.stdout).toContain('NPM SENTINEL v0.7.0');
     expect(result.stdout).toContain('JAVASCRIPT SECURITY FINDINGS');
     expect(result.stdout).toContain('OBFUSCATION SECURITY FINDINGS');
     expect(result.stdout).toContain('RISK ASSESSMENT');

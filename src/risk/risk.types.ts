@@ -2,6 +2,7 @@ import type { SecurityFinding, Severity } from '../detection/detection.types.js'
 import type { JavaScriptSecurityFinding } from '../detection/javascript-detection.types.js';
 import type { ObfuscationSecurityFinding } from '../detection/obfuscation-detection.types.js';
 import type { DependencySecurityFinding, DependencyType } from '../dependencies/dependency.types.js';
+import type { IntegrityConflictEvidence, IntegritySecurityFinding, IntegrityVerificationStatus } from '../integrity/integrity.types.js';
 
 export type RiskRuleId =
   | 'NPM-001'
@@ -23,9 +24,15 @@ export type RiskRuleId =
   | 'DEP-005'
   | 'DEP-006'
   | 'DEP-007'
-  | 'DEP-008';
+  | 'DEP-008'
+  | 'INT-001'
+  | 'INT-002'
+  | 'INT-003'
+  | 'INT-004'
+  | 'INT-005'
+  | 'INT-006';
 
-export type RiskFindingOrigin = 'lifecycle' | 'javascript' | 'obfuscation' | 'dependency';
+export type RiskFindingOrigin = 'lifecycle' | 'javascript' | 'obfuscation' | 'dependency' | 'integrity';
 
 export type RiskCategory =
   | 'network'
@@ -36,7 +43,8 @@ export type RiskCategory =
   | 'sensitive-files'
   | 'filesystem'
   | 'obfuscation'
-  | 'dependency';
+  | 'dependency'
+  | 'integrity';
 
 export type RiskLevel = 'NONE' | 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
@@ -68,6 +76,13 @@ export interface RiskFinding {
   readonly resolved?: string;
   readonly relatedReference?: string;
   readonly dependencyScope?: 'manifest' | 'reachable-lockfile' | 'unreachable-lockfile';
+  readonly artifactIdentity?: string;
+  readonly expectedMetadataIdentity?: string;
+  readonly integrityStatus?: IntegrityVerificationStatus;
+  readonly integrityAlgorithm?: string;
+  readonly expectedDigest?: string;
+  readonly actualDigest?: string;
+  readonly conflictEvidence?: readonly IntegrityConflictEvidence[];
 }
 
 export interface RiskAssessmentInput {
@@ -75,6 +90,7 @@ export interface RiskAssessmentInput {
   readonly javascriptFindings: readonly JavaScriptSecurityFinding[];
   readonly obfuscationFindings: readonly ObfuscationSecurityFinding[];
   readonly dependencyFindings?: readonly DependencySecurityFinding[];
+  readonly integrityFindings?: readonly IntegritySecurityFinding[];
   /** Package file path supplied by the caller when lifecycle findings have one. */
   readonly lifecycleFilePath?: string;
 }

@@ -12,6 +12,8 @@ import {
 } from './risk.weights.js';
 import type { Severity } from '../detection/detection.types.js';
 import type { DependencyType } from '../dependencies/dependency.types.js';
+import type { IntegrityConflictEvidence } from '../integrity/integrity.types.js';
+import { MAX_INTEGRITY_IDENTITY_LENGTH, MAX_INTEGRITY_METADATA_SOURCES } from '../integrity/integrity-verifier.js';
 
 const SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
 const CATEGORIES = new Set([
@@ -24,9 +26,12 @@ const CATEGORIES = new Set([
   'filesystem',
   'obfuscation',
   'dependency',
+  'integrity',
 ]);
 const LIFECYCLE_NAMES = new Set(['preinstall', 'install', 'postinstall']);
 const DEPENDENCY_TYPES = new Set(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']);
+const INTEGRITY_STATUSES = new Set(['match', 'mismatch', 'missing-metadata', 'invalid-metadata',
+  'unsupported-algorithm', 'weak-algorithm', 'unsupported-syntax', 'conflicting-metadata', 'unverified']);
 const RULE_ORIGINS: Readonly<Record<string, RiskFindingOrigin>> = Object.freeze({
   'NPM-001': 'lifecycle',
   'NPM-002': 'lifecycle',
@@ -48,6 +53,12 @@ const RULE_ORIGINS: Readonly<Record<string, RiskFindingOrigin>> = Object.freeze(
   'DEP-006': 'dependency',
   'DEP-007': 'dependency',
   'DEP-008': 'dependency',
+  'INT-001': 'integrity',
+  'INT-002': 'integrity',
+  'INT-003': 'integrity',
+  'INT-004': 'integrity',
+  'INT-005': 'integrity',
+  'INT-006': 'integrity',
 });
 
 interface RiskInputBuckets {
@@ -55,6 +66,7 @@ interface RiskInputBuckets {
   readonly javascriptFindings: readonly unknown[];
   readonly obfuscationFindings: readonly unknown[];
   readonly dependencyFindings: readonly unknown[];
+  readonly integrityFindings: readonly unknown[];
   readonly lifecycleFilePath?: string;
 }
 
@@ -210,7 +222,7 @@ function requireInputBuckets(value: unknown): RiskInputBuckets {
   const record = requireRecordShape(
     value,
     [],
-    ['lifecycleFindings', 'javascriptFindings', 'obfuscationFindings', 'dependencyFindings', 'lifecycleFilePath'],
+    ['lifecycleFindings', 'javascriptFindings', 'obfuscationFindings', 'dependencyFindings', 'integrityFindings', 'lifecycleFilePath'],
     'Risk assessment input',
   );
   if (
@@ -224,6 +236,7 @@ function requireInputBuckets(value: unknown): RiskInputBuckets {
   const javascriptArray = readOwnDataProperty(record, 'javascriptFindings', 'Risk assessment input');
   const obfuscationArray = readOwnDataProperty(record, 'obfuscationFindings', 'Risk assessment input');
   const dependencyDescriptor = Object.getOwnPropertyDescriptor(record, 'dependencyFindings');
+  const integrityDescriptor = Object.getOwnPropertyDescriptor(record, 'integrityFindings');
   let dependencyArray: unknown = [];
   if (dependencyDescriptor !== undefined) {
     if (!Object.prototype.hasOwnProperty.call(dependencyDescriptor, 'value')) {
@@ -231,17 +244,26 @@ function requireInputBuckets(value: unknown): RiskInputBuckets {
     }
     dependencyArray = dependencyDescriptor.value;
   }
+  let integrityArray: unknown = [];
+  if (integrityDescriptor !== undefined) {
+    if (!Object.prototype.hasOwnProperty.call(integrityDescriptor, 'value')) {
+      throw new Error('Risk assessment input property integrityFindings must be a data property.');
+    }
+    integrityArray = integrityDescriptor.value;
+  }
   const lifecycleLength = readDenseArrayLength(lifecycleArray, 'Risk lifecycle findings');
   const javascriptLength = readDenseArrayLength(javascriptArray, 'Risk JavaScript findings');
   const obfuscationLength = readDenseArrayLength(obfuscationArray, 'Risk obfuscation findings');
   const dependencyLength = readDenseArrayLength(dependencyArray, 'Risk dependency findings');
-  if (lifecycleLength + javascriptLength + obfuscationLength + dependencyLength > MAX_RISK_FINDINGS) {
+  const integrityLength = readDenseArrayLength(integrityArray, 'Risk integrity findings');
+  if (lifecycleLength + javascriptLength + obfuscationLength + dependencyLength + integrityLength > MAX_RISK_FINDINGS) {
     throw new Error(`Risk finding count exceeds the maximum of ${MAX_RISK_FINDINGS}.`);
   }
   const lifecycleView = readDenseArray(lifecycleArray, lifecycleLength, 'Risk lifecycle findings');
   const javascriptView = readDenseArray(javascriptArray, javascriptLength, 'Risk JavaScript findings');
   const obfuscationView = readDenseArray(obfuscationArray, obfuscationLength, 'Risk obfuscation findings');
   const dependencyView = readDenseArray(dependencyArray, dependencyLength, 'Risk dependency findings');
+  const integrityView = readDenseArray(integrityArray, integrityLength, 'Risk integrity findings');
 
   const lifecycleFilePath = Object.getOwnPropertyDescriptor(record, 'lifecycleFilePath')?.value;
   if (lifecycleFilePath !== undefined && typeof lifecycleFilePath !== 'string') {
@@ -255,6 +277,7 @@ function requireInputBuckets(value: unknown): RiskInputBuckets {
     javascriptFindings: javascriptView.values,
     obfuscationFindings: obfuscationView.values,
     dependencyFindings: dependencyView.values,
+    integrityFindings: integrityView.values,
     ...(lifecycleFilePath === undefined ? {} : { lifecycleFilePath }),
   };
 }
@@ -293,8 +316,11 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
         ? ['ruleId', 'name', 'description', 'severity', 'category', 'filePath', 'nodeType', 'location', 'matchedSource']
         : origin === 'obfuscation'
           ? ['ruleId', 'name', 'description', 'severity', 'category', 'filePath', 'nodeType', 'location', 'matchedSource', 'evidence']
-          : ['ruleId', 'name', 'description', 'severity', 'category', 'dependencyName', 'specifier', 'dependencyType', 'sourceIdentity'];
-    const optionalKeys = origin === 'dependency' ? ['installedPath', 'resolved', 'relatedReference', 'scope'] : [];
+          : origin === 'dependency'
+            ? ['ruleId', 'name', 'description', 'severity', 'category', 'dependencyName', 'specifier', 'dependencyType', 'sourceIdentity']
+            : ['ruleId', 'name', 'description', 'severity', 'category', 'artifactIdentity', 'expectedMetadataIdentity', 'verificationStatus'];
+    const optionalKeys = origin === 'dependency' ? ['installedPath', 'resolved', 'relatedReference', 'scope']
+      : origin === 'integrity' ? ['algorithm', 'expectedDigest', 'actualDigest', 'conflictEvidence'] : [];
     const rawRecord = requireRecordShape(rawFinding, requiredKeys, optionalKeys, `Risk ${origin} finding`);
 
     const ruleId = addText(requireString(readOwnDataProperty(rawRecord, 'ruleId', `Risk ${origin} finding`), 'ruleId'));
@@ -332,6 +358,13 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
     let resolved: string | undefined;
     let relatedReference: string | undefined;
     let dependencyScope: RiskFinding['dependencyScope'];
+    let artifactIdentity: string | undefined;
+    let expectedMetadataIdentity: string | undefined;
+    let integrityStatus: RiskFinding['integrityStatus'];
+    let integrityAlgorithm: string | undefined;
+    let expectedDigest: string | undefined;
+    let actualDigest: string | undefined;
+    let conflictEvidence: readonly IntegrityConflictEvidence[] | undefined;
 
     if (origin === 'lifecycle') {
       if (optionalFilePath !== undefined) {
@@ -369,6 +402,70 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
           }
         }
       }
+    } else if (origin === 'integrity') {
+      const conflictDescriptor = Object.getOwnPropertyDescriptor(rawRecord, 'conflictEvidence');
+      if (ruleId === 'INT-005' && conflictDescriptor === undefined) {
+        throw new Error('Risk INT-005 finding requires structured conflict evidence.');
+      }
+      if (ruleId !== 'INT-005' && conflictDescriptor !== undefined) {
+        throw new Error('Structured conflict evidence is only valid on INT-005 findings.');
+      }
+      artifactIdentity = addText(requireString(readOwnDataProperty(rawRecord, 'artifactIdentity', `Risk ${origin} finding`), 'artifactIdentity'));
+      expectedMetadataIdentity = addText(requireString(readOwnDataProperty(rawRecord, 'expectedMetadataIdentity', `Risk ${origin} finding`), 'expectedMetadataIdentity'));
+      if (artifactIdentity.length === 0 || expectedMetadataIdentity.length === 0) {
+        throw new Error('Risk integrity finding identities must not be empty.');
+      }
+      const rawStatus = addText(requireString(readOwnDataProperty(rawRecord, 'verificationStatus', `Risk ${origin} finding`), 'verificationStatus'));
+      if (!INTEGRITY_STATUSES.has(rawStatus)) throw new Error('Risk integrity finding has an invalid verification status.');
+      if (ruleId === 'INT-005' && rawStatus !== 'conflicting-metadata') {
+        throw new Error('Risk INT-005 finding must identify a conflicting metadata status.');
+      }
+      integrityStatus = rawStatus as NonNullable<RiskFinding['integrityStatus']>;
+      filePath = artifactIdentity;
+      for (const key of optionalKeys) {
+        const descriptor = Object.getOwnPropertyDescriptor(rawRecord, key);
+        if (descriptor === undefined) continue;
+        if (key === 'conflictEvidence') {
+          const evidenceLength = readDenseArrayLength(descriptor.value, 'Risk integrity conflict evidence');
+          if (evidenceLength > 3) throw new Error('Risk integrity conflict evidence exceeds the algorithm count limit.');
+          const evidenceView = readDenseArray(descriptor.value, evidenceLength, 'Risk integrity conflict evidence');
+          const normalizedEvidence: IntegrityConflictEvidence[] = [];
+          const seenConflictAlgorithms = new Set<string>();
+          for (const rawEvidence of evidenceView.values) {
+            const evidenceRecord = requireRecordShape(rawEvidence, ['algorithm', 'sourceIdentities'], [], 'Risk integrity conflict entry');
+            const rawAlgorithm = requireString(readOwnDataProperty(evidenceRecord, 'algorithm', 'Risk integrity conflict entry'), 'algorithm');
+            if (rawAlgorithm !== 'sha256' && rawAlgorithm !== 'sha384' && rawAlgorithm !== 'sha512') {
+              throw new Error('Risk integrity conflict algorithm is unsupported.');
+            }
+            if (seenConflictAlgorithms.has(rawAlgorithm)) throw new Error('Risk integrity conflict algorithms must be unique.');
+            seenConflictAlgorithms.add(rawAlgorithm);
+            const rawIdentities = readOwnDataProperty(evidenceRecord, 'sourceIdentities', 'Risk integrity conflict entry');
+            const identityLength = readDenseArrayLength(rawIdentities, 'Risk integrity conflict source identities');
+            if (identityLength < 2 || identityLength > MAX_INTEGRITY_METADATA_SOURCES) {
+              throw new Error('Risk integrity conflict source identity count is outside its supported range.');
+            }
+            const identities = readDenseArray(rawIdentities, identityLength, 'Risk integrity conflict source identities').values.map((rawIdentity) => {
+              if (typeof rawIdentity !== 'string' || rawIdentity.length === 0 || rawIdentity.length > MAX_INTEGRITY_IDENTITY_LENGTH) {
+                throw new Error('Risk integrity conflict source identity is invalid.');
+              }
+              return addText(rawIdentity);
+            }).sort();
+            if (new Set(identities).size !== identities.length) throw new Error('Risk integrity conflict source identities must be unique.');
+            normalizedEvidence.push({ algorithm: rawAlgorithm, sourceIdentities: identities });
+          }
+          if (ruleId === 'INT-005' && normalizedEvidence.length === 0) {
+            throw new Error('Risk INT-005 finding requires at least one conflict evidence group.');
+          }
+          normalizedEvidence.sort((left, right) => left.algorithm < right.algorithm ? -1 : left.algorithm > right.algorithm ? 1 : 0);
+          conflictEvidence = normalizedEvidence;
+          continue;
+        }
+        if (typeof descriptor.value !== 'string') throw new Error(`Risk integrity finding ${key} must be a string.`);
+        const fieldValue = addText(descriptor.value);
+        if (key === 'algorithm') integrityAlgorithm = fieldValue;
+        else if (key === 'expectedDigest') expectedDigest = fieldValue;
+        else actualDigest = fieldValue;
+      }
     } else {
       const suppliedFilePath = requireString(readOwnDataProperty(rawRecord, 'filePath', `Risk ${origin} finding`), 'filePath');
       if (suppliedFilePath.trim().length === 0) {
@@ -405,6 +502,13 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
       ...(resolved === undefined ? {} : { resolved }),
       ...(relatedReference === undefined ? {} : { relatedReference }),
       ...(dependencyScope === undefined ? {} : { dependencyScope }),
+      ...(artifactIdentity === undefined ? {} : { artifactIdentity }),
+      ...(expectedMetadataIdentity === undefined ? {} : { expectedMetadataIdentity }),
+      ...(integrityStatus === undefined ? {} : { integrityStatus }),
+      ...(integrityAlgorithm === undefined ? {} : { integrityAlgorithm }),
+      ...(expectedDigest === undefined ? {} : { expectedDigest }),
+      ...(actualDigest === undefined ? {} : { actualDigest }),
+      ...(conflictEvidence === undefined ? {} : { conflictEvidence }),
     };
     normalized.push(normalizedFinding);
   };
@@ -420,6 +524,9 @@ export function normalizeRiskFindings(input: unknown): RiskFinding[] {
   }
   for (const finding of buckets.dependencyFindings) {
     append(finding, 'dependency');
+  }
+  for (const finding of buckets.integrityFindings) {
+    append(finding, 'integrity');
   }
 
   return normalized;

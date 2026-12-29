@@ -5,6 +5,7 @@ import type { LockPackageRecord, ParsedLockfile } from './dependency.types.js';
 // Leaves one graph slot for the separately represented root package.
 export const MAX_LOCKFILE_PACKAGES = 99_999;
 export const MAX_LOCKFILE_DEPENDENCY_DECLARATIONS = 200_000;
+const MAX_LOCKFILE_INTEGRITY_LENGTH = 16_384;
 const MAX_DEPENDENCY_DECLARATIONS_PER_PACKAGE = 20_000;
 
 interface LockParseBudget {
@@ -15,7 +16,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function optionalString(record: Record<string, unknown>, key: string, location: string): string | undefined {
+function optionalString(
+  record: Record<string, unknown>,
+  key: string,
+  location: string,
+  maximumLength = MAX_DEPENDENCY_SPECIFIER_LENGTH,
+): string | undefined {
   const descriptor = Object.getOwnPropertyDescriptor(record, key);
   if (descriptor === undefined) return undefined;
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || typeof descriptor.value !== 'string') {
@@ -24,7 +30,7 @@ function optionalString(record: Record<string, unknown>, key: string, location: 
   if (descriptor.value.length === 0) {
     throw new Error(`Lockfile ${location} field ${key} must not be empty.`);
   }
-  if (descriptor.value.length > MAX_DEPENDENCY_SPECIFIER_LENGTH) {
+  if (descriptor.value.length > maximumLength) {
     throw new Error(`Lockfile ${location} field ${key} exceeds its text length limit.`);
   }
   return descriptor.value;
@@ -113,7 +119,7 @@ function parsePackageRecord(installedPath: string, value: unknown, budget: LockP
   }
   const version = optionalString(value, 'version', location);
   const resolved = optionalString(value, 'resolved', location);
-  const integrity = optionalString(value, 'integrity', location);
+  const integrity = optionalString(value, 'integrity', location, MAX_LOCKFILE_INTEGRITY_LENGTH);
   const dependencies = parseDeclarationMap(value.dependencies, 'dependencies', location, budget);
   const devDependencies = parseDeclarationMap(value.devDependencies, 'devDependencies', location, budget);
   const peerDependencies = parseDeclarationMap(value.peerDependencies, 'peerDependencies', location, budget);
