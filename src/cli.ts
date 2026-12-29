@@ -29,8 +29,15 @@ import {
 import type { ExpectedIntegrityMetadata } from './integrity/integrity.types.js';
 import { parseIntegrityMetadata, MAX_INTEGRITY_METADATA_LENGTH } from './integrity/integrity-metadata-parser.js';
 import { analyzeThreatContextFile } from './threats/threat-context-analyzer.js';
+import { buildCanonicalReport, compareReports, parseJsonReport, readReportFile, renderHtmlReport, renderJsonReport, renderMarkdownReport, renderSarifReport, writeReportFile } from './reporting/index.js';
+import { stableJson } from './reporting/stable-json.js';
 
-const TOOL_NAME = 'NPM SENTINEL v0.8.0';
+const TOOL_NAME = 'NPM SENTINEL v0.9.0';
+function safeReportingError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : 'Unknown reporting error';
+  const hadTerminalControl = /[\u0000-\u001f\u007f-\u009f]/.test(raw);
+  return hadTerminalControl ? 'Reporting operation failed. �' : 'Reporting operation failed (input, validation, resource, or output error).';
+}
 const LIFECYCLE_NAMES = ['preinstall', 'install', 'postinstall'] as const;
 const USAGE = [
   'Usage:',
@@ -43,6 +50,8 @@ const USAGE = [
   '  npm-sentinel --integrity <path-to-package-artifact> --expected <SRI_METADATA>',
   '  npm-sentinel --integrity <path-to-package-artifact> --lockfile <package-lock.json> --package-path <installed-path>',
   '  npm-sentinel --threats --context <context.json>',
+  '  npm-sentinel --threats --context <context.json> --format <json|html|markdown|sarif> --output <report-path>',
+  '  npm-sentinel --compare <baseline.json> <current.json>',
 ].join('\n');
 
 function sanitizeTerminalText(value: string): string {
@@ -140,8 +149,13 @@ async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceT
   console.log('Malware verdict: Unknown');
 }
 
-async function analyzeThreatContext(contextPath: string): Promise<void> {
+async function analyzeThreatContext(contextPath: string, reportOptions?: { readonly format: 'json' | 'html' | 'markdown' | 'sarif'; readonly outputPath: string }): Promise<void> {
   const run = await analyzeThreatContextFile(contextPath);
+  if (reportOptions !== undefined) {
+    const report = buildCanonicalReport(run);
+    await writeReportFile(reportOptions.outputPath, report, reportOptions.format, run.analyzedInputs);
+    return;
+  }
   const { result, dependencyAnalysis } = run;
   console.log(TOOL_NAME);
   console.log('Analysis mode: Supply chain threats');
@@ -466,15 +480,32 @@ async function expectedIntegrityFromLockfile(lockfilePath: string, packagePath: 
 }
 
 export async function runCli(args: readonly string[] = process.argv.slice(2)): Promise<void> {
-  if (args[0] === '--threats') {
-    const valid = args.length === 3 && args[1] === '--context' && args[2] !== undefined && args[2].length > 0 && !args[2].startsWith('-');
-    if (!valid) { invalidArguments(); return; }
+  if (args[0] === '--compare') {
+    if (args.length !== 3 || args[1] === undefined || args[1].length === 0 || args[1].startsWith('-') || args[2] === undefined || args[2].length === 0 || args[2].startsWith('-')) { invalidArguments(); return; }
     try {
-      await analyzeThreatContext(args[2]!);
+      const baseline = parseJsonReport(await readReportFile(args[1]));
+      const current = parseJsonReport(await readReportFile(args[2]));
+      const comparison = compareReports(baseline, current);
+      console.log(stableJson(comparison).trimEnd());
       process.exitCode = 0;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      console.error(`${TOOL_NAME}: ${safeReportingError(error)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+  if (args[0] === '--threats') {
+    const contextPath = args[1] === '--context' ? args[2] : undefined;
+    const defaultMode = args.length === 3 && contextPath !== undefined && contextPath.length > 0 && !contextPath.startsWith('-');
+    const reportMode = args.length === 7 && contextPath !== undefined && contextPath.length > 0 && !contextPath.startsWith('-') &&
+      args[3] === '--format' && ['json','html','markdown','sarif'].includes(args[4] ?? '') && args[5] === '--output' &&
+      args[6] !== undefined && args[6].length > 0 && !args[6].startsWith('-');
+    if (!defaultMode && !reportMode) { invalidArguments(); return; }
+    try {
+      await analyzeThreatContext(contextPath!, reportMode ? { format: args[4] as 'json' | 'html' | 'markdown' | 'sarif', outputPath: args[6]! } : undefined);
+      process.exitCode = 0;
+    } catch (error) {
+      console.error(`${TOOL_NAME}: ${safeReportingError(error)}`);
       process.exitCode = 1;
     }
     return;

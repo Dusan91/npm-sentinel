@@ -1,4 +1,5 @@
 import { lstat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { dirname, resolve, sep } from 'node:path';
 import { readBoundedDependencyFile, MAX_DEPENDENCY_LOCKFILE_BYTES, MAX_DEPENDENCY_MANIFEST_BYTES } from '../dependencies/dependency-reader.js';
 import { parseDependencyManifestText } from '../dependencies/dependency-normalizer.js';
@@ -21,6 +22,7 @@ export interface ThreatContextRun {
   readonly context: ThreatAnalysisContext;
   readonly contextPath: string;
   readonly analyzedInputs: readonly string[];
+  readonly inputContentIdentities: readonly { readonly identity: string; readonly digest: string }[];
   readonly dependencyAnalysis: DependencyAnalysisResult;
   readonly result: ThreatAnalysisResult;
 }
@@ -78,8 +80,12 @@ export async function analyzeThreatContextFile(contextFilePath: string): Promise
     if (cumulativeBytes > MAX_THREAT_CUMULATIVE_INPUT_BYTES) throw new Error(`Threat cumulative input exceeds ${MAX_THREAT_CUMULATIVE_INPUT_BYTES} bytes.`);
   };
   const analyzedInputs: string[] = [absoluteContext];
+  const inputContentIdentities: Array<{ identity: string; digest: string }> = [
+    { identity: 'context.json', digest: createHash('sha256').update(contextBytes).digest('hex') },
+  ];
   const packageFile = await readContextInput(absoluteContext, context.packageJson, MAX_DEPENDENCY_MANIFEST_BYTES);
   charge(packageFile.bytes); analyzedInputs.push(packageFile.path);
+  inputContentIdentities.push({ identity: context.packageJson, digest: createHash('sha256').update(packageFile.bytes).digest('hex') });
   const packageText = decodeUtf8(packageFile.bytes, 'Threat package.json');
   let packageValue: unknown;
   try { packageValue = JSON.parse(packageText); } catch (error) { throw new Error('Threat package.json is malformed JSON.', { cause: error }); }
@@ -91,6 +97,7 @@ export async function analyzeThreatContextFile(contextFilePath: string): Promise
   if (context.packageLock !== undefined) {
     const lockFile = await readContextInput(absoluteContext, context.packageLock, MAX_DEPENDENCY_LOCKFILE_BYTES);
     charge(lockFile.bytes); analyzedInputs.push(lockFile.path);
+    inputContentIdentities.push({ identity: context.packageLock!, digest: createHash('sha256').update(lockFile.bytes).digest('hex') });
     parsedLockfile = parsePackageLockText(decodeUtf8(lockFile.bytes, 'Threat package-lock.json'), lockFile.path);
   }
   const dependencyAnalysis = analyzeDependencies(manifest, parsedLockfile);
@@ -108,6 +115,7 @@ export async function analyzeThreatContextFile(contextFilePath: string): Promise
   for (const input of context.javascriptFiles) {
     const sourceFile = await readContextInput(absoluteContext, input.path, 1_048_576);
     charge(sourceFile.bytes); analyzedInputs.push(sourceFile.path);
+    inputContentIdentities.push({ identity: input.path, digest: createHash('sha256').update(sourceFile.bytes).digest('hex') });
     const source = decodeUtf8(sourceFile.bytes, `Threat JavaScript input ${input.path}`);
     const sourceType = input.sourceType ?? 'module';
     javascriptFindings.push(...detectJavaScriptIndicators(source, input.path, sourceType));
@@ -119,6 +127,7 @@ export async function analyzeThreatContextFile(contextFilePath: string): Promise
     await rejectSymlinkPath(artifactPath, dirname(absoluteContext));
     analyzedInputs.push(artifactPath);
     const hashes = await hashArtifact(artifactPath);
+    inputContentIdentities.push({ identity: context.artifact.path, digest: hashes.digests.find((item) => item.algorithm === 'sha256')!.hex });
     if (hashes.artifactSize > MAX_THREAT_CUMULATIVE_ARTIFACT_BYTES) throw new Error(`Threat cumulative artifact bytes exceed ${MAX_THREAT_CUMULATIVE_ARTIFACT_BYTES}.`);
     const expectedSources: Array<{ identity: string; metadata?: string }> = [];
     if (context.artifact.expectedIntegrity !== undefined) expectedSources.push({ identity: 'context:expectedIntegrity', metadata: context.artifact.expectedIntegrity });
@@ -133,5 +142,5 @@ export async function analyzeThreatContextFile(contextFilePath: string): Promise
   const findings = { lifecycleFindings, javascriptFindings, obfuscationFindings, dependencyFindings: dependencyAnalysis.findings,
     integrityFindings, activeDependencyFindings: dependencyAnalysis.activeFindings, lifecycleScripts };
   const result = analyzeThreats(context, findings, dependencyAnalysis);
-  return { context, contextPath: absoluteContext, analyzedInputs, dependencyAnalysis, result };
+  return { context, contextPath: absoluteContext, analyzedInputs, inputContentIdentities, dependencyAnalysis, result };
 }
