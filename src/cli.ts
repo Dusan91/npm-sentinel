@@ -28,8 +28,9 @@ import {
 } from './integrity/integrity-verifier.js';
 import type { ExpectedIntegrityMetadata } from './integrity/integrity.types.js';
 import { parseIntegrityMetadata, MAX_INTEGRITY_METADATA_LENGTH } from './integrity/integrity-metadata-parser.js';
+import { analyzeThreatContextFile } from './threats/threat-context-analyzer.js';
 
-const TOOL_NAME = 'NPM SENTINEL v0.7.0';
+const TOOL_NAME = 'NPM SENTINEL v0.8.0';
 const LIFECYCLE_NAMES = ['preinstall', 'install', 'postinstall'] as const;
 const USAGE = [
   'Usage:',
@@ -41,6 +42,7 @@ const USAGE = [
   '  npm-sentinel --hash <path-to-package-artifact>',
   '  npm-sentinel --integrity <path-to-package-artifact> --expected <SRI_METADATA>',
   '  npm-sentinel --integrity <path-to-package-artifact> --lockfile <package-lock.json> --package-path <installed-path>',
+  '  npm-sentinel --threats --context <context.json>',
 ].join('\n');
 
 function sanitizeTerminalText(value: string): string {
@@ -136,6 +138,77 @@ async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceT
   }
   printRiskAssessment(riskAssessment);
   console.log('Malware verdict: Unknown');
+}
+
+async function analyzeThreatContext(contextPath: string): Promise<void> {
+  const run = await analyzeThreatContextFile(contextPath);
+  const { result, dependencyAnalysis } = run;
+  console.log(TOOL_NAME);
+  console.log('Analysis mode: Supply chain threats');
+  console.log(`Analysis scope: ${sanitizeTerminalText(result.packageIdentity)}`);
+  console.log('Analyzed inputs:');
+  for (const input of run.analyzedInputs) console.log(`  ${sanitizeTerminalText(input)}`);
+  console.log(`Analysis completeness: ${sanitizeTerminalText(result.analysisCompleteness)}`);
+  console.log(`Identity consistency: ${result.identityConsistency.status}`);
+  for (const reason of result.identityConsistency.reasons) console.log(`  ${sanitizeTerminalText(reason)}`);
+  for (const reason of result.completenessReasons) console.log(`  Limitation: ${sanitizeTerminalText(reason)}`);
+  console.log('Package identities:');
+  console.log(`  Root claim: ${sanitizeTerminalText(result.packageIdentity)}`);
+  const observedManifestIdentity = `${dependencyAnalysis.manifest.name ?? '?'}@${dependencyAnalysis.manifest.version ?? '?'}`;
+  console.log(`  Manifest observation: ${sanitizeTerminalText(observedManifestIdentity)}`);
+  if (dependencyAnalysis.rootIdentity !== undefined) {
+    console.log(`  Manifest-lockfile root comparison: ${sanitizeTerminalText(dependencyAnalysis.rootIdentity.status)}`);
+  }
+  for (const instance of run.context.packageInstances) {
+    console.log(`  Installed claim: ${sanitizeTerminalText(`${instance.packageName}@${instance.version ?? '?'} (${instance.installedPath})`)}`);
+  }
+  console.log('Base finding summary:');
+  for (const [category, count] of Object.entries(result.baseFindingSummary)) console.log(`  ${sanitizeTerminalText(category)}: ${count}`);
+  console.log(`Dependency declarations: ${dependencyAnalysis.declarationCount}`);
+  console.log('Dependency source observations:');
+  if (result.dependencySourceObservations.length === 0) console.log('  None available');
+  for (const observation of result.dependencySourceObservations) {
+    const observedPackage = `${observation.packageName}${observation.observedVersion === undefined ? '' : `@${observation.observedVersion}`}`;
+    console.log(`  ${sanitizeTerminalText(observedPackage)} [${sanitizeTerminalText(observation.scope)}]: ${sanitizeTerminalText(observation.status)}`);
+    if (observation.installedPath !== undefined) console.log(`    Installed path: ${sanitizeTerminalText(observation.installedPath)}`);
+    if (observation.expectedPolicyIdentity !== undefined) console.log(`    Expected policy: ${sanitizeTerminalText(observation.expectedPolicyIdentity)}`);
+    if (observation.observedSource !== undefined) console.log(`    Observed source: ${sanitizeTerminalText(observation.observedSource)}`);
+  }
+  console.log(`Reachable lockfile records: ${dependencyAnalysis.graph?.reachableInstalledPaths.size ?? 'unavailable'}`);
+  const reachable = dependencyAnalysis.graph?.reachableInstalledPaths;
+  const unreachableCount = dependencyAnalysis.lockfile === undefined ? 'unavailable'
+    : dependencyAnalysis.lockfile.packages.filter((item) => !reachable?.has(item.installedPath)).length;
+  console.log(`Unreachable lockfile records: ${unreachableCount}`);
+  console.log(`Unresolved dependency relationships: ${dependencyAnalysis.graph?.unresolvedCount ?? 'unavailable'}`);
+  console.log('Dependency finding scope:');
+  for (const scope of ['manifest', 'reachable-lockfile', 'unreachable-lockfile'] as const) {
+    console.log(`  ${scope}: ${dependencyAnalysis.findings.filter((finding) => finding.scope === scope).length}`);
+  }
+  console.log('THREAT PATTERNS');
+  if (result.threats.length === 0) console.log('No correlated threat patterns found');
+  for (const threat of result.threats) {
+    console.log(`${sanitizeTerminalText(threat.ruleId)} ${sanitizeTerminalText(threat.name)} (${sanitizeTerminalText(threat.severity)})`);
+    console.log(`  Package: ${sanitizeTerminalText(threat.packageIdentity)}`);
+    console.log(`  Confidence: ${sanitizeTerminalText(threat.evidenceConfidence)} — ${sanitizeTerminalText(threat.confidenceExplanation)}`);
+    console.log(`  Indicator confidence: ${sanitizeTerminalText(threat.indicatorConfidence)}`);
+    console.log(`  Package attribution confidence: ${sanitizeTerminalText(threat.packageAttributionConfidence)}`);
+    console.log(`  Explanation: ${sanitizeTerminalText(threat.explanation)}`);
+    if (threat.dependencyScope !== undefined) console.log(`  Dependency scope: ${sanitizeTerminalText(threat.dependencyScope)}`);
+    for (const evidence of threat.supportingEvidence) {
+      console.log(`  Evidence: ${sanitizeTerminalText(evidence.ruleId ?? evidence.evidenceKind)} ${sanitizeTerminalText(evidence.evidenceIdentity)} [${sanitizeTerminalText(evidence.provenance)}]`);
+      if (evidence.lifecycleScript !== undefined) console.log(`    Lifecycle script: ${sanitizeTerminalText(evidence.lifecycleScript)}`);
+      if (evidence.sourceIdentity.length > 0) console.log(`    Source: ${sanitizeTerminalText(evidence.sourceIdentity)}`);
+    }
+    for (const relationship of threat.unverifiedRelationships) console.log(`  Unverified relationship: ${sanitizeTerminalText(relationship)}`);
+  }
+  console.log(`Threat count: ${result.threatCount}`);
+  console.log('Unverified relationships:');
+  if (result.unverifiedRelationships.length === 0) console.log('  None reported');
+  for (const relationship of result.unverifiedRelationships) console.log(`  ${sanitizeTerminalText(relationship)}`);
+  printRiskAssessment(result.riskAssessment);
+  console.log('Threat assessment: separate from the numeric Risk Score.');
+  console.log('Malware verdict: Unknown');
+  console.log('Limitations: Heuristic indicators do not confirm malicious behavior. Caller policies and associations are claims, unreachable records are not proven unused, and package/artifact identity is not inferred from filenames.');
 }
 
 async function analyzePackageJson(packagePath: string): Promise<void> {
@@ -393,6 +466,19 @@ async function expectedIntegrityFromLockfile(lockfilePath: string, packagePath: 
 }
 
 export async function runCli(args: readonly string[] = process.argv.slice(2)): Promise<void> {
+  if (args[0] === '--threats') {
+    const valid = args.length === 3 && args[1] === '--context' && args[2] !== undefined && args[2].length > 0 && !args[2].startsWith('-');
+    if (!valid) { invalidArguments(); return; }
+    try {
+      await analyzeThreatContext(args[2]!);
+      process.exitCode = 0;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (args[0] === '--hash') {
     const artifactPath = args[1];
     if (artifactPath === undefined || artifactPath.length === 0 || artifactPath.startsWith('-') || args.length !== 2) {
