@@ -3,6 +3,7 @@ import type { IntegrityVerificationStatus } from '../integrity/integrity.types.j
 import type { ThreatAnalysisResult, ThreatEvidenceReference, ThreatFinding } from '../threats/threat.types.js';
 
 export const REPORT_SCHEMA_VERSION = '1.2.0' as const;
+export const TOOL_VERSION = '1.1.0' as const;
 export type ReportFormat = 'json' | 'html' | 'markdown' | 'sarif';
 export type ReportAnalysisMode = 'package' | 'javascript' | 'dependencies' | 'hash' | 'integrity' | 'supply-chain-threats';
 export type AnalysisAvailability = 'analyzed' | 'not-applicable' | 'not-analyzed' | 'unavailable' | 'unverified' | 'partial';
@@ -40,7 +41,7 @@ export interface CanonicalThreat extends Omit<ThreatFinding, 'supportingEvidence
 }
 export interface CanonicalReport {
   readonly schemaVersion: typeof REPORT_SCHEMA_VERSION;
-  readonly tool: { readonly name: 'NPM Sentinel'; readonly version: '1.0.0' };
+  readonly tool: { readonly name: 'NPM Sentinel'; readonly version: '1.0.0' | typeof TOOL_VERSION };
   readonly reportIdentity: string;
   readonly analysisMode: ReportAnalysisMode;
   readonly scope: { readonly packageIdentity: string | null; readonly completeness: 'complete' | 'partial'; readonly reasons: readonly string[]; readonly configurationIdentity: string; readonly contentIdentity: string | null; readonly availableAnalyzers: readonly string[]; readonly ruleSetIdentity: string };

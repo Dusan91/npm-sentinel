@@ -6,7 +6,7 @@ import { REMEDIATION_CATALOG } from './remediation-catalog.js';
 import { REPORT_RULE_REGISTRY, REPORT_RULE_SET_ID } from './rule-registry.js';
 import { validateCanonicalReport } from './report-validation.js';
 import { redactText } from './redaction.js';
-import { REPORT_SCHEMA_VERSION, type AnalysisAvailability, type CanonicalFinding, type CanonicalReport, type ReportAnalysisMode } from './report.types.js';
+import { REPORT_SCHEMA_VERSION, TOOL_VERSION, type AnalysisAvailability, type CanonicalFinding, type CanonicalReport, type ReportAnalysisMode } from './report.types.js';
 
 export interface ModeFindingInput {
   readonly ruleId: string;
@@ -138,7 +138,7 @@ export function buildModeCanonicalReport(input: ModeReportInput): CanonicalRepor
   const identityConsistency = input.claimedPackageIdentity === undefined && input.observedPackageIdentity === undefined ? 'unavailable'
     : input.claimedPackageIdentity === undefined || input.observedPackageIdentity === undefined || input.claimedPackageIdentity !== input.observedPackageIdentity ? 'partial' : 'consistent';
   const report: CanonicalReport = {
-    schemaVersion: REPORT_SCHEMA_VERSION, tool: { name: 'NPM Sentinel', version: '1.0.0' },
+    schemaVersion: REPORT_SCHEMA_VERSION, tool: { name: 'NPM Sentinel', version: TOOL_VERSION },
     reportIdentity: `report-v2:${hash([input.analysisMode, configIdentity, findings.map((item) => item.fingerprint), input.riskAssessment.finalScore])}`,
     analysisMode: input.analysisMode,
     scope: { packageIdentity, completeness: input.completeness ?? 'complete', reasons: input.completeness === 'partial' ? [...(input.limitations ?? ['Analysis is partial.'])] : [],

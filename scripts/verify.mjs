@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 
 const commands = [
-  ['run', 'typecheck'], ['test'], ['run', 'test:security'], ['run', 'test:fuzz'], ['run', 'build'], ['run', 'test:terminal'], ['run', 'sbom'],
+  ['run', 'typecheck'], ['test'], ['run', 'test:security'], ['run', 'test:fuzz'], ['run', 'build'],
+  ['run', 'test:sdk'], ['run', 'test:terminal'], ['run', 'test:sdk-package'], ['run', 'sbom'],
   ['exec', 'node', 'scripts/check-package.mjs'],
 ];
 for (const args of commands) {

@@ -1,9 +1,17 @@
 {
   "name": "npm-sentinel",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Offline defensive analyzer for npm supply-chain security indicators.",
-  "main": "./dist/cli.js",
+  "main": "./dist/sdk/index.js",
+  "types": "./dist/sdk/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/index.d.ts",
+      "import": "./dist/sdk/index.js",
+      "default": "./dist/sdk/index.js"
+    }
+  },
   "bin": {
     "npm-sentinel": "./dist/cli.js"
   },
@@ -38,9 +46,11 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:security": "vitest run tests/dependency-analysis.test.ts tests/integrity-analysis.test.ts tests/threat-analysis.test.ts src/reporting/reporting.test.ts",
+    "test:security": "vitest run tests/dependency-analysis.test.ts tests/integrity-analysis.test.ts tests/threat-analysis.test.ts src/reporting/reporting.test.ts tests/sdk-security.test.ts",
     "test:fuzz": "vitest run tests/fuzz-security.test.ts",
     "test:terminal": "node scripts/check-terminal-output.mjs",
+    "test:sdk": "vitest run tests/sdk.test.ts tests/sdk-security.test.ts tests/sdk-integration.test.ts",
+    "test:sdk-package": "node scripts/check-sdk-package.mjs",
     "benchmark": "node --import tsx benchmarks/run.ts",
     "sbom": "node scripts/generate-sbom.mjs reports/npm-sentinel.cdx.json",
     "verify": "node scripts/verify.mjs"

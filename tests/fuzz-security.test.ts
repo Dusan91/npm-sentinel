@@ -17,6 +17,9 @@ import { redactText } from '../src/reporting/redaction.js';
 import { renderJsonReport } from '../src/reporting/json-reporter.js';
 import { analyzeThreats } from '../src/threats/threat-detection-engine.js';
 import { classifyRiskScore } from '../src/risk/risk-classifier.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createSentinel } from '../src/sdk/index.js';
 
 const SEED = 0x51a7c0de;
 const CASES = 160;
@@ -132,5 +135,34 @@ describe('bounded deterministic security fuzz smoke suite', () => {
     }
     expect(completed.size).toBe(48);
     expect(targetedSeed).toBe(0x7c31d9a5);
+  });
+  it('replays 64 bounded SDK workspace-path vectors with stable rejection and redacted results', async () => {
+    const sdkSeed = 0x9a3d5c71; const next = random(sdkSeed);
+    const root = await mkdtemp('/private/tmp/npm-sentinel-sdk-fuzz-');
+    try {
+      await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { postinstall: 'token=SDK_FUZZ_CANARY' } }));
+      const sdk = createSentinel({ workspaceRoot: root });
+      const paths = Array.from({ length: 64 }, (_, index) => index % 8 === 0 ? 'package.json' :
+        (index % 3 === 0 ? '../' : index % 3 === 1 ? '/' : '') + mutatedText(next, 40));
+      const once = async () => {
+        const results: string[] = [];
+        for (const path of paths) {
+          try {
+            const report = await sdk.scanPackage({ path });
+            const serialized = JSON.stringify(report);
+            expect(serialized).not.toContain('SDK_FUZZ_CANARY');
+            expect(report.baseFindings.every((finding) => /^NPM-00[12]$/.test(finding.ruleId))).toBe(true);
+            results.push(`ok:${report.analysisMode}:${report.riskAssessment.finalScore}:${report.baseFindings.map((finding) => finding.ruleId).join(',')}`);
+          } catch (error) {
+            expect(error).toMatchObject({ name: 'SentinelError' });
+            results.push(`reject:${(error as { code: string }).code}`);
+          }
+        }
+        return results;
+      };
+      expect(await once()).toEqual(await once());
+      expect(paths).toHaveLength(64);
+      expect(sdkSeed).toBe(0x9a3d5c71);
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 });

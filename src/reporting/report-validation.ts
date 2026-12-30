@@ -3,7 +3,7 @@ import { RISK_WEIGHTS } from '../risk/risk.weights.js';
 import { REMEDIATION_CATALOG } from './remediation-catalog.js';
 import { redactText } from './redaction.js';
 import { MAX_REDACTION_WORK, MAX_REPORT_BASE_FINDINGS, MAX_REPORT_EVIDENCE_REFERENCES, MAX_REPORT_IDENTITY_CODE_UNITS, MAX_REPORT_MODEL_CODE_UNITS, MAX_REPORT_THREATS, MAX_REPORT_TEXT_CODE_UNITS } from './report-limits.js';
-import { REPORT_SCHEMA_VERSION, type CanonicalReport } from './report.types.js';
+import { REPORT_SCHEMA_VERSION, TOOL_VERSION, type CanonicalReport } from './report.types.js';
 import { REPORT_RULE_REGISTRY } from './rule-registry.js';
 import { baseFindingFingerprint, threatFingerprint } from './fingerprints.js';
 
@@ -85,7 +85,7 @@ export function validateCanonicalReport(input: unknown): CanonicalReport {
   if (cloned.schemaVersion !== REPORT_SCHEMA_VERSION) throw new Error('Unsupported report schema version.');
   if (!['package','javascript','dependencies','hash','integrity','supply-chain-threats'].includes(cloned.analysisMode as string) || cloned.malwareVerdict !== 'Unknown') throw new Error('Report mode or malware verdict is invalid.');
   const tool = exactKeys(cloned.tool, ['name','version'], 'tool');
-  if (tool.name !== 'NPM Sentinel' || tool.version !== '1.0.0') throw new Error('Unsupported report tool identity.');
+  if (tool.name !== 'NPM Sentinel' || (tool.version !== '1.0.0' && tool.version !== TOOL_VERSION)) throw new Error('Unsupported report tool identity.');
   const scope = exactKeys(cloned.scope, ['packageIdentity','completeness','reasons','configurationIdentity','contentIdentity','availableAnalyzers','ruleSetIdentity'], 'scope');
   if (scope.packageIdentity !== null) string(scope.packageIdentity, 'scope package identity', MAX_REPORT_IDENTITY_CODE_UNITS);
   if (scope.completeness !== 'complete' && scope.completeness !== 'partial') throw new Error('Invalid completeness state.');

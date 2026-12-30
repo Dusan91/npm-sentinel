@@ -6,8 +6,8 @@
     "component": {
       "type": "application",
       "name": "npm-sentinel",
-      "version": "1.0.0",
-      "bom-ref": "pkg:npm/npm-sentinel@1.0.0"
+      "version": "1.1.0",
+      "bom-ref": "pkg:npm/npm-sentinel@1.1.0"
     }
   },
   "components": [
@@ -1514,7 +1514,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:npm/npm-sentinel@1.0.0",
+      "ref": "pkg:npm/npm-sentinel@1.1.0",
       "dependsOn": [
         "pkg:npm/%40types/node@26.6.12",
         "pkg:npm/acorn@8.19.2",

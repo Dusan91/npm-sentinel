@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- Added the workspace-scoped public TypeScript SDK and standardized SDK errors.
+- Added bounded per-instance operation capacity, canonical scan results, report rendering and report comparison.
+- Kept canonical report schema 1.2.0 and accepted 1.0.0 report tool identities for import compatibility.
+- Added compiled consumer, declaration, package export and SDK security checks.
+
 ## 1.0.0 (release candidate)
 
 - Prepared production TypeScript build and executable ESM CLI metadata.

@@ -38,9 +38,10 @@ import type { ReportFormat } from './reporting/report.types.js';
 import { redactText } from './reporting/redaction.js';
 import { MAX_REDACTION_WORK, MAX_SERIALIZED_REPORT_BYTES } from './reporting/report-limits.js';
 import { format as formatTerminal } from 'node:util';
+import { TOOL_VERSION } from './reporting/report.types.js';
 
-const TOOL_NAME = 'NPM SENTINEL v1.0.0';
-const PACKAGE_VERSION = '1.0.0';
+const TOOL_NAME = `NPM SENTINEL v${TOOL_VERSION}`;
+const PACKAGE_VERSION = TOOL_VERSION;
 type ReportOptions = { readonly format: ReportFormat; readonly outputPath: string };
 const NOT_APPLICABLE = 'not-applicable' as const;
 const NOT_ANALYZED = 'not-analyzed' as const;

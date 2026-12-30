@@ -5,7 +5,7 @@ import { baseFindingFingerprint, threatFingerprint } from './fingerprints.js';
 import { redactText } from './redaction.js';
 import { REMEDIATION_CATALOG } from './remediation-catalog.js';
 import { validateCanonicalReport } from './report-validation.js';
-import { REPORT_SCHEMA_VERSION, type CanonicalFinding, type CanonicalReport, type CanonicalThreat } from './report.types.js';
+import { REPORT_SCHEMA_VERSION, TOOL_VERSION, type CanonicalFinding, type CanonicalReport, type CanonicalThreat } from './report.types.js';
 import { REPORT_RULE_REGISTRY, REPORT_RULE_SET_ID } from './rule-registry.js';
 import { MAX_REPORT_BASE_FINDINGS, MAX_REPORT_EVIDENCE_REFERENCES, MAX_REPORT_THREATS } from './report-limits.js';
 
@@ -138,7 +138,7 @@ export function buildCanonicalReport(run: ThreatContextRun): CanonicalReport {
     'Heuristic indicators do not confirm malicious behavior.', 'Caller-supplied identities, policies and associations are claims.',
     'Heuristic redaction cannot guarantee removal of every sensitive value.', 'A valid fingerprint is an identity aid, not proof of report authenticity.'];
   const report: CanonicalReport = {
-    schemaVersion: REPORT_SCHEMA_VERSION, tool: { name: 'NPM Sentinel', version: '1.0.0' },
+    schemaVersion: REPORT_SCHEMA_VERSION, tool: { name: 'NPM Sentinel', version: TOOL_VERSION },
     reportIdentity: `report-v2:${createHash('sha256').update(JSON.stringify([result.packageIdentity, configurationIdentity, contentIdentity, REPORT_RULE_SET_ID, analyzedInputs, result.analysisCompleteness, baseFindings.map((item) => item.fingerprint), threats.map((item) => item.fingerprint)])).digest('hex')}`,
     analysisMode: 'supply-chain-threats', scope: { packageIdentity: safeIdentity(result.packageIdentity), completeness: result.analysisCompleteness, reasons: [...result.completenessReasons].sort(), configurationIdentity, contentIdentity, availableAnalyzers, ruleSetIdentity: REPORT_RULE_SET_ID },
     packageIdentities: { claimed: run.context.packageIdentity.name + (run.context.packageIdentity.version === undefined ? '' : `@${run.context.packageIdentity.version}`), observed, identityConsistency: result.identityConsistency.status,

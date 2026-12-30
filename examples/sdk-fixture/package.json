@@ -1,0 +1,10 @@
+{
+  "name": "acme-sdk-fixture",
+  "version": "1.0.0",
+  "scripts": {
+    "postinstall": "node -e \"console.log('synthetic fixture; never executed by NPM Sentinel')\""
+  },
+  "dependencies": {
+    "odd-fixture": "git+https://example.invalid/acme/odd-fixture.git"
+  }
+}

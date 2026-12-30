@@ -37,8 +37,12 @@ jobs:
         run: pnpm run test:fuzz
       - name: Build
         run: pnpm run build
+      - name: SDK functional and security tests
+        run: pnpm run test:sdk
       - name: Compiled CLI terminal and report matrix
         run: pnpm run test:terminal
+      - name: SDK package import and declaration checks
+        run: pnpm run test:sdk-package
       - name: Verify package contents
         run: node scripts/check-package.mjs
       - name: Generate offline SBOM
