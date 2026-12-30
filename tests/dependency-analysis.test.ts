@@ -765,7 +765,7 @@ describe('dependency CLI mode', () => {
   it('reports declarations and unavailable graph statistics without a lockfile', async () => {
     const result = await captureCli(['--deps', fixture('package.json')]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('NPM SENTINEL v1.1.0');
+    expect(result.stdout).toContain('NPM SENTINEL v1.2.0');
     expect(result.stdout).toContain('Analysis mode: Dependencies');
     expect(result.stdout).toContain('Dependency declarations: 13');
     expect(result.stdout).toContain('Graph statistics: unavailable (no lockfile provided)');

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Added an optional local MCP 2025-11-25 STDIO server with ten strictly validated tools, a startup workspace and tool allowlist, fixed child-process workers, bounded capacity, deadlines and output limits.
+- Added exact runtime dependencies on `@modelcontextprotocol/sdk` 1.32.3 and `zod` 4.6.7; lifecycle scripts were disabled during installation.
+- Preserved canonical report schema 1.2.0, the package-root Public SDK, CLI behavior, rule identities, scoring and offline analysis semantics.
+- Added compiled MCP client integration and startup authorization regressions.
+
 ## 1.1.0
 
 - Added the workspace-scoped public TypeScript SDK and standardized SDK errors.

@@ -4,7 +4,7 @@ NPM Sentinel is a local, offline defensive analyzer for npm package supply-chain
 
 ## Requirements
 
-- Node.js 20 or later (the release build is exercised on Node.js 22).
+- Node.js 20 or later (the v1.2.0 verification workflow was exercised on Node.js 20.20.2 and 22.23.1).
 - pnpm 9.12.2, pinned by `packageManager` and `pnpm-lock.yaml`.
 - Existing dependencies from the repository installation; this project does not fetch them during analysis.
 
@@ -45,7 +45,7 @@ npm-sentinel --compare baseline.json current.json
 
 The analyzer has 26 base rules and eight correlated threat patterns. The existing risk engine applies base-rule weights, deduplication and bounded correlation adjustments, caps the score at 100, and classifies it using the existing thresholds. Threat patterns are reported separately and add no numeric risk points. Unreachable lockfile findings remain visible outside the primary dependency score. Integrity agreement is not publisher authentication or a malware verdict.
 
-The reusable [TypeScript SDK](docs/sdk.md) is available from the package root in v1.1.0. It confines explicit request paths to a host-authorized workspace, returns canonical redacted reports, and does not provide OS isolation. Terminal CLI output is staged and passed through the reporting redaction implementation with an 8-million-code-unit operation budget before any output is emitted; exceeding that budget fails closed. Redaction is heuristic and cannot recognize every secret format. Run `pnpm run test:terminal` after the production build to verify compiled CLI canaries and the 24 report combinations. See [threat model](docs/threat-model.md) for trust boundaries and limitations.
+The reusable [TypeScript SDK](docs/sdk.md) is available from the package root. The optional [local MCP server](docs/mcp.md) uses STDIO and a startup workspace/tool allowlist; it is not an OS sandbox and opens no network listener. Both return canonical redacted results. Terminal CLI output is staged and passed through the reporting redaction implementation with an 8-million-code-unit operation budget before any output is emitted; exceeding that budget fails closed. Redaction is heuristic and cannot recognize every secret format. Run `pnpm run test:terminal` after the production build to verify compiled CLI canaries and the 24 report combinations. See [threat model](docs/threat-model.md) for trust boundaries and limitations.
 
 ## Reports
 
@@ -62,3 +62,6 @@ See [SECURITY.md](SECURITY.md). No private reporting contact is configured; use 
 ## License
 
 The package currently carries the repository’s existing `ISC` metadata. This release work does not select or change the project license; confirm ownership and licensing before distribution.
+# Local MCP server
+
+NPM Sentinel provides an optional local STDIO MCP server in v1.2.0. See [the MCP guide](docs/mcp.md) for startup authorization, tools, worker limits, and AI-client safety guidance. The server does not expose a network listener and does not authenticate multiple users sharing its transport.

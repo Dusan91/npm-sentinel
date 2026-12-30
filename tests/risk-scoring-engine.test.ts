@@ -650,7 +650,7 @@ describe('risk assessment CLI integration', () => {
     writeFileSync(packagePath, JSON.stringify({ scripts: { postinstall: command } }));
     const result = await captureCli([packagePath]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('NPM SENTINEL v1.1.0');
+    expect(result.stdout).toContain('NPM SENTINEL v1.2.0');
     expect(result.stdout).toContain('SECURITY FINDINGS');
     expect(result.stdout).toContain('RISK ASSESSMENT');
     expect(result.stdout).toContain('Risk score: 15/100');
@@ -664,7 +664,7 @@ describe('risk assessment CLI integration', () => {
     writeFileSync(sourcePath, "eval(atob('inert'));\n");
     const result = await captureCli(['--js', sourcePath]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('NPM SENTINEL v1.1.0');
+    expect(result.stdout).toContain('NPM SENTINEL v1.2.0');
     expect(result.stdout).toContain('JAVASCRIPT SECURITY FINDINGS');
     expect(result.stdout).toContain('OBFUSCATION SECURITY FINDINGS');
     expect(result.stdout).toContain('RISK ASSESSMENT');

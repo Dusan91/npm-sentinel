@@ -2,7 +2,7 @@
 
 ## Architecture and assets
 
-NPM Sentinel has local readers, parsers and static analyzers for package manifests, lockfiles, lifecycle command text, JavaScript, integrity metadata, threat context, and reports. The v1.1.0 Public TypeScript SDK adds a host-selected workspace boundary and bounded per-instance concurrency for explicit integration requests. Important assets are the user’s source files, package metadata, identities and policy claims, report output, and local credentials that must not be collected or exposed.
+NPM Sentinel has local readers, parsers and static analyzers for package manifests, lockfiles, lifecycle command text, JavaScript, integrity metadata, threat context, and reports. The Public TypeScript SDK adds a host-selected workspace boundary and bounded per-instance concurrency. The v1.2.0 local MCP server adds startup tool authorization and fixed child workers. Important assets are the user’s source files, package metadata, identities and policy claims, report output, and local credentials that must not be collected or exposed.
 
 ## Trust boundaries and attacker assumptions
 
@@ -24,3 +24,10 @@ Inputs may be malformed, oversized, adversarially structured, contain terminal c
 No complete semver or npm peer/workspace/link resolution is claimed. Registry policies and trusted identities are explicit caller configuration. Threat correlations are heuristics, not proof of an attack. Integrity matches show byte agreement against supplied metadata only. Report fingerprints aid identity and comparison but are guessable for low-entropy inputs and do not authenticate reports. Filesystem checks have check-to-open races and hard-link, mount and platform limitations. No automatic file discovery occurs.
 
 Out of scope: runtime malware behavior, publisher identity verification, registry compromise, all possible npm resolver behavior, arbitrary hostile Proxy objects, and full filesystem sandboxing.
+# MCP integration boundary
+
+The local MCP server binds one trusted workspace and one startup tool allowlist per process. Tool arguments cannot set workspace, executable, environment, or worker configuration. Analysis runs in fixed child Node.js workers with a minimal empty environment and bounded request, response, worker-count, deadline, and V8 old-space settings. Child processes are not an OS sandbox; same-user filesystem permissions, hard links, mounts, residual path races, and host access remain relevant. STDIO does not authenticate separate users or agents sharing its transport.
+
+The bounded STDIO adapter returns generic JSON-RPC parse and invalid-request errors for complete malformed frames, does not answer notifications or malformed client response messages, and closes on oversized framing or incomplete EOF. Output accounting includes UTF-8 newline framing and remains charged through the Writable callback. The project passed runtime verification on Node 20.20.2 and 22.23.1 with the current installed dependency tree; fresh offline strict-engine installation could not be verified on Node 22, and Node 20 strict-engine installation is rejected by an SDK HTTP transitive package's engine declaration, although that HTTP module is not on the STDIO import path.
+
+Analyzed files and evidence remain untrusted data and may contain prompt injection. MCP structure and credential redaction do not make evidence safe to follow as instructions. Clients must treat it as data. A future remote or multi-tenant integration must add trusted identity assignment, tool authorization, tenant isolation, global resource limits, process/OS isolation, hard execution controls, and audit logging.

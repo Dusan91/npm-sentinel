@@ -1,6 +1,6 @@
 # Public TypeScript SDK
 
-NPM Sentinel 1.1.0 exposes a small ESM SDK from the package root. The SDK adapts the existing analyzers, risk engine, threat correlator and canonical report pipeline; it does not add parallel detection or scoring. It is an in-process integration layer, not an operating-system sandbox.
+NPM Sentinel 1.2.0 exposes a small ESM SDK from the package root. The SDK adapts the existing analyzers, risk engine, threat correlator and canonical report pipeline; it does not add parallel detection or scoring. It is an in-process integration layer, not an operating-system sandbox. The optional MCP executable is a separate entry point and does not start when consumers import the SDK.
 
 ## Import and basic use
 
@@ -34,9 +34,9 @@ try {
 | `generateReport({ report, format, signal? })` | Canonical report and `json`, `html`, `markdown` or `sarif` | Rendered string; does not write a file |
 | `compareReports({ baseline, current, signal? })` | Two reports | Validated comparison result |
 | `getCapabilities()` | None | Frozen capability record |
-| `getVersion()` | None | `1.1.0` |
+| `getVersion()` | None | `1.2.0` |
 
-All scan results use canonical schema 1.2.0. New reports identify tool version 1.1.0; validation continues to accept 1.0.0 reports with the same schema. The SDK does not change report authenticity semantics. Fingerprints are not signatures. Imported scores are internally checked but not authenticated.
+All scan results use canonical schema 1.2.0. New reports identify tool version 1.2.0; validation accepts reports from tool versions 1.0.0 and 1.1.0 under the same schema. The SDK does not change report authenticity semantics. Fingerprints are not signatures. Imported scores are internally checked but not authenticated.
 
 `scanDependencies` uses `path` for the manifest and `lockfilePath` only when the caller explicitly supplies it. Integrity metadata must be supplied in `expected`; the SDK performs no metadata discovery. `scanThreats` follows only the paths explicitly listed by the context document.
 

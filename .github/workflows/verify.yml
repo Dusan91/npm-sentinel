@@ -39,6 +39,8 @@ jobs:
         run: pnpm run build
       - name: SDK functional and security tests
         run: pnpm run test:sdk
+      - name: Compiled MCP STDIO and worker integration
+        run: pnpm run test:mcp
       - name: Compiled CLI terminal and report matrix
         run: pnpm run test:terminal
       - name: SDK package import and declaration checks

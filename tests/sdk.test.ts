@@ -42,7 +42,7 @@ describe('public Sentinel SDK', () => {
     expect(integrityReport.analysisMode).toBe('integrity');
     expect(threatReport.analysisMode).toBe('supply-chain-threats');
     for (const report of [packageReport,javascriptReport,dependencyReport,hashReport,integrityReport,threatReport]) {
-      expect(report.schemaVersion).toBe('1.2.0'); expect(report.tool.version).toBe('1.1.0'); expect(report.malwareVerdict).toBe('Unknown');
+      expect(report.schemaVersion).toBe('1.2.0'); expect(report.tool.version).toBe('1.2.0'); expect(report.malwareVerdict).toBe('Unknown');
     }
     expect(packageReport.baseFindings.map((item) => item.ruleId)).toContain('NPM-001');
     expect(javascriptReport.baseFindings.map((item) => item.ruleId)).toContain('JS-001');
@@ -64,7 +64,7 @@ describe('public Sentinel SDK', () => {
     const comparison = await sdk.compareReports({ baseline: report, current: report });
     expect(comparison.compatibleScope).toBe(true);
     expect(comparison.findings.every((item) => item.status === 'persistent')).toBe(true);
-    expect(sdk.getVersion()).toBe('1.1.0');
+    expect(sdk.getVersion()).toBe('1.2.0');
     expect(sdk.getCapabilities().analysisModes).toHaveLength(6);
     expect(sdk.getCapabilities().reportFormats).toEqual(['json','html','markdown','sarif']);
     expect(Object.isFrozen(sdk.getCapabilities())).toBe(true);

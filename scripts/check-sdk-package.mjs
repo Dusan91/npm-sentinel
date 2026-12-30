@@ -37,7 +37,7 @@ try {
   assert.equal(JSON.stringify(sdkReport).includes('SDK_PACKAGE_CANARY'), false);
   assert.equal((await readFile(reportPath, 'utf8')).includes('SDK_PACKAGE_CANARY'), false);
   const version = spawnSync(process.execPath, [join(process.cwd(), 'dist/cli.js'), '--version'], { encoding: 'utf8' });
-  assert.equal(version.status, 0); assert.equal(version.stdout.trim(), 'npm-sentinel v1.1.0');
+  assert.equal(version.status, 0); assert.equal(version.stdout.trim(), 'npm-sentinel v1.2.0');
   console.log('SDK package import, declarations, exports, CLI parity and no-side-effect checks passed.');
 } finally {
   await rm(consumer, { force: true });

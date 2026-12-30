@@ -85,7 +85,7 @@ export function validateCanonicalReport(input: unknown): CanonicalReport {
   if (cloned.schemaVersion !== REPORT_SCHEMA_VERSION) throw new Error('Unsupported report schema version.');
   if (!['package','javascript','dependencies','hash','integrity','supply-chain-threats'].includes(cloned.analysisMode as string) || cloned.malwareVerdict !== 'Unknown') throw new Error('Report mode or malware verdict is invalid.');
   const tool = exactKeys(cloned.tool, ['name','version'], 'tool');
-  if (tool.name !== 'NPM Sentinel' || (tool.version !== '1.0.0' && tool.version !== TOOL_VERSION)) throw new Error('Unsupported report tool identity.');
+  if (tool.name !== 'NPM Sentinel' || !['1.0.0', '1.1.0', TOOL_VERSION].includes(tool.version as string)) throw new Error('Unsupported report tool identity.');
   const scope = exactKeys(cloned.scope, ['packageIdentity','completeness','reasons','configurationIdentity','contentIdentity','availableAnalyzers','ruleSetIdentity'], 'scope');
   if (scope.packageIdentity !== null) string(scope.packageIdentity, 'scope package identity', MAX_REPORT_IDENTITY_CODE_UNITS);
   if (scope.completeness !== 'complete' && scope.completeness !== 'partial') throw new Error('Invalid completeness state.');
