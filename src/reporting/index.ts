@@ -1,6 +1,7 @@
 export * from './report.types.js';
 export * from './report-limits.js';
 export * from './report-builder.js';
+export * from './mode-report-builder.js';
 export * from './report-validation.js';
 export { redactText } from './redaction.js';
 export * from './fingerprints.js';

@@ -9,7 +9,8 @@ import { parseDependencyManifestText } from '../src/dependencies/dependency-norm
 import { analyzeDependencies } from '../src/dependencies/dependency-detection-engine.js';
 import { parsePackageLockText } from '../src/dependencies/lockfile-parser.js';
 import { analyzeThreats } from '../src/threats/threat-detection-engine.js';
-import { correlateThreats } from '../src/threats/threat-correlator.js';
+import { correlateThreats, MAX_THREAT_OUTPUT_TEXT } from '../src/threats/threat-correlator.js';
+import { normalizeThreatEvidence } from '../src/threats/evidence-normalizer.js';
 import { MAX_THREAT_CUMULATIVE_INPUT_BYTES, MAX_THREAT_CONTEXT_FILE_BYTES, validateThreatContext } from '../src/threats/analysis-context.js';
 import { analyzeThreatContextFile } from '../src/threats/threat-context-analyzer.js';
 import { runCli } from '../src/cli.js';
@@ -124,6 +125,22 @@ describe('public correlator validation', () => {
 });
 
 describe('threat correlation rules', () => {
+  test('charges combined threat output text at its exact boundary before returning findings', () => {
+    const scripts = scanLifecycleScripts({ scripts: { install: 'curl https://example.invalid/inert' } });
+    const findings = emptyFindings({ lifecycleFindings: detectSuspiciousCommands(scripts), lifecycleScripts: scripts });
+    const evidence = normalizeThreatEvidence(context(), findings);
+    const input = (outputTextBudget: number) => ({ context: context(), evidence, lifecycleScripts: scripts, outputTextBudget });
+    let lower = 0; let upper = MAX_THREAT_OUTPUT_TEXT;
+    while (lower < upper) {
+      const middle = Math.floor((lower + upper) / 2);
+      try { expect(correlateThreats(input(middle))).toHaveLength(1); upper = middle; }
+      catch (error) { if (!(error instanceof Error) || !/output text/.test(error.message)) throw error; lower = middle + 1; }
+    }
+    expect(correlateThreats(input(lower))).toHaveLength(1);
+    expect(() => correlateThreats(input(lower - 1))).toThrow(/output text/i);
+    expect(lower).toBeLessThanOrEqual(MAX_THREAT_OUTPUT_TEXT);
+  });
+
   test('correlates an exact lifecycle script with a declared JavaScript file and reports the mapping as unverified', () => {
     const scripts = scanLifecycleScripts({ scripts: { postinstall: 'node setup.js' } });
     const javascriptFindings = detectJavaScriptIndicators('eval("inert")', 'setup.js', 'script');

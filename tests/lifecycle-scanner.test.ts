@@ -102,4 +102,15 @@ describe('scanLifecycleScripts', () => {
 
     expect(packageJson).toEqual(originalPackageJson);
   });
+
+  it('rejects accessor-backed package and lifecycle values without invoking them', () => {
+    let calls = 0;
+    const packageJson = {};
+    Object.defineProperty(packageJson, 'scripts', { enumerable: true, get: () => { calls += 1; return {}; } });
+    expect(() => scanLifecycleScripts(packageJson)).toThrow(/own data property/);
+    const scripts = {};
+    Object.defineProperty(scripts, 'install', { enumerable: true, get: () => { calls += 1; return 'echo inert'; } });
+    expect(() => scanLifecycleScripts({ scripts })).toThrow(/own data property/);
+    expect(calls).toBe(0);
+  });
 });

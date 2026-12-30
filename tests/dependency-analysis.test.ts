@@ -765,7 +765,7 @@ describe('dependency CLI mode', () => {
   it('reports declarations and unavailable graph statistics without a lockfile', async () => {
     const result = await captureCli(['--deps', fixture('package.json')]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('NPM SENTINEL v0.9.0');
+    expect(result.stdout).toContain('NPM SENTINEL v1.0.0');
     expect(result.stdout).toContain('Analysis mode: Dependencies');
     expect(result.stdout).toContain('Dependency declarations: 13');
     expect(result.stdout).toContain('Graph statistics: unavailable (no lockfile provided)');
@@ -780,6 +780,20 @@ describe('dependency CLI mode', () => {
     expect(result.stdout).toContain('Unresolved dependency references: 1');
     expect(result.stdout).toContain('DEPENDENCY SECURITY FINDINGS');
     expect(result.stdout).toContain('Malware verdict: Unknown');
+  });
+
+  it('preserves lockfile records and resolved/unresolved edge observations in canonical reports', async () => {
+    const manifestPath = fixture('graph-package.json'); const lockPath = fixture('graph-package-lock.json');
+    const reportDirectory = mkdtempSync('/private/tmp/npm-sentinel-graph-report-'); const outputPath = join(reportDirectory, 'report.json');
+    try {
+      const result = await captureCli(['--deps', manifestPath, '--lockfile', lockPath, '--format', 'json', '--output', outputPath]);
+      expect(result.exitCode).toBe(0); expect(result.stdout).toBe('');
+      const report = JSON.parse(readFileSync(outputPath, 'utf8')) as { dependencyGraph: { nodeCount: number; edgeCount: number; records: unknown[]; edges: Array<{ unresolved: boolean; sourceCompatibility: string }> } };
+      expect(report.dependencyGraph.records).toHaveLength(report.dependencyGraph.nodeCount);
+      expect(report.dependencyGraph.edges).toHaveLength(report.dependencyGraph.edgeCount);
+      expect(report.dependencyGraph.edges.some((edge) => edge.unresolved)).toBe(true);
+      expect(report.dependencyGraph.edges.every((edge) => ['compatible','incompatible','unverified','unsupported'].includes(edge.sourceCompatibility))).toBe(true);
+    } finally { rmSync(reportDirectory, { recursive: true, force: true }); }
   });
 
   it('separates incompatible and stale lock findings from the primary risk score', tempDirectory(async (directory) => {

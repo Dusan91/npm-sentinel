@@ -1,4 +1,6 @@
-import { resolve } from 'node:path';
+#!/usr/bin/env node
+import { isAbsolute, relative, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { readPackageJson } from './scanners/package-json-reader.js';
 import { scanLifecycleScripts } from './scanners/lifecycle-scanner.js';
@@ -31,12 +33,36 @@ import { parseIntegrityMetadata, MAX_INTEGRITY_METADATA_LENGTH } from './integri
 import { analyzeThreatContextFile } from './threats/threat-context-analyzer.js';
 import { buildCanonicalReport, compareReports, parseJsonReport, readReportFile, renderHtmlReport, renderJsonReport, renderMarkdownReport, renderSarifReport, writeReportFile } from './reporting/index.js';
 import { stableJson } from './reporting/stable-json.js';
+import { buildModeCanonicalReport, type ModeFindingInput } from './reporting/mode-report-builder.js';
+import type { ReportFormat } from './reporting/report.types.js';
+import { redactText } from './reporting/redaction.js';
+import { MAX_REDACTION_WORK, MAX_SERIALIZED_REPORT_BYTES } from './reporting/report-limits.js';
+import { format as formatTerminal } from 'node:util';
 
-const TOOL_NAME = 'NPM SENTINEL v0.9.0';
+const TOOL_NAME = 'NPM SENTINEL v1.0.0';
+const PACKAGE_VERSION = '1.0.0';
+type ReportOptions = { readonly format: ReportFormat; readonly outputPath: string };
+const NOT_APPLICABLE = 'not-applicable' as const;
+const NOT_ANALYZED = 'not-analyzed' as const;
+function reportSuffix(args: readonly string[]): { readonly baseArgs: readonly string[]; readonly options?: ReportOptions; readonly invalid: boolean } {
+  const formatCount = args.filter((item) => item === '--format').length;
+  const outputCount = args.filter((item) => item === '--output').length;
+  if (formatCount === 0 && outputCount === 0) return { baseArgs: args, invalid: false };
+  if (formatCount !== 1 || outputCount !== 1 || args.length < 5 || args[args.length - 4] !== '--format' || args[args.length - 2] !== '--output') return { baseArgs: args, invalid: true };
+  const format = args[args.length - 3]; const outputPath = args[args.length - 1];
+  if (!['json','html','markdown','sarif'].includes(format ?? '') || outputPath === undefined || outputPath.length === 0 || outputPath.startsWith('-')) return { baseArgs: args, invalid: true };
+  return { baseArgs: args.slice(0, -4), options: { format: format as ReportFormat, outputPath }, invalid: false };
+}
+function reportIdentity(parts: readonly unknown[]): string { return createHash('sha256').update(JSON.stringify(parts), 'utf8').digest('hex').slice(0, 24); }
 function safeReportingError(error: unknown): string {
   const raw = error instanceof Error ? error.message : 'Unknown reporting error';
   const hadTerminalControl = /[\u0000-\u001f\u007f-\u009f]/.test(raw);
   return hadTerminalControl ? 'Reporting operation failed. �' : 'Reporting operation failed (input, validation, resource, or output error).';
+}
+function cliErrorText(error: unknown, reporting: boolean): string {
+  if (reporting) return safeReportingError(error);
+  const message = error instanceof Error ? error.message : 'Unknown error';
+  return sanitizeTerminalText(message);
 }
 const LIFECYCLE_NAMES = ['preinstall', 'install', 'postinstall'] as const;
 const USAGE = [
@@ -51,6 +77,11 @@ const USAGE = [
   '  npm-sentinel --integrity <path-to-package-artifact> --lockfile <package-lock.json> --package-path <installed-path>',
   '  npm-sentinel --threats --context <context.json>',
   '  npm-sentinel --threats --context <context.json> --format <json|html|markdown|sarif> --output <report-path>',
+  '  npm-sentinel <path-to-package.json> --format <json|html|markdown|sarif> --output <report-path>',
+  '  npm-sentinel --js <file> [--script] --format <json|html|markdown|sarif> --output <report-path>',
+  '  npm-sentinel --deps <manifest> [--lockfile <lockfile>] --format <json|html|markdown|sarif> --output <report-path>',
+  '  npm-sentinel --hash <artifact> --format <json|html|markdown|sarif> --output <report-path>',
+  '  npm-sentinel --integrity <artifact> (--expected <SRI>|--lockfile <lock> --package-path <path>) --format <json|html|markdown|sarif> --output <report-path>',
   '  npm-sentinel --compare <baseline.json> <current.json>',
 ].join('\n');
 
@@ -82,7 +113,18 @@ function printRiskAssessment(assessment: RiskAssessment): void {
   }
 }
 
-async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceType): Promise<void> {
+function portableReportPath(filePath: string): string {
+  const absolute = resolve(filePath);
+  const rel = relative(process.cwd(), absolute);
+  if (rel !== '' && rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel)) return rel;
+  return `external-input:${reportIdentity([absolute])}`;
+}
+function lifecycleReportFindings(findings: readonly import('./detection/detection.types.js').SecurityFinding[], filePath: string): ModeFindingInput[] {
+  return findings.map((item) => ({ ruleId: item.ruleId, identity: `lifecycle:${reportIdentity([item.ruleId, portableReportPath(filePath), item.lifecycleScript])}`,
+    evidenceCategory: 'lifecycle', evidenceKind: 'base-finding', provenance: 'inspected-package-json', description: redactText(item.description),
+    evidence: redactText(item.matchedText), sourceIdentity: portableReportPath(filePath), lifecycleScript: item.lifecycleScript }));
+}
+async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceType, reportOptions?: ReportOptions): Promise<void> {
   const displayPath = sanitizeTerminalText(resolve(filePath));
   const source = await readJavaScriptFile(filePath);
   const javascriptFindings = detectJavaScriptIndicators(source, filePath, sourceType);
@@ -92,6 +134,25 @@ async function analyzeJavaScript(filePath: string, sourceType: JavaScriptSourceT
     javascriptFindings,
     obfuscationFindings,
   });
+
+  if (reportOptions !== undefined) {
+    const sourceIdentity = portableReportPath(filePath);
+    const findings: ModeFindingInput[] = [
+      ...javascriptFindings.map((item) => ({ ruleId: item.ruleId, identity: `javascript:${reportIdentity([item.ruleId, sourceIdentity, item.location.line, item.location.column])}`,
+        evidenceCategory: 'javascript' as const, evidenceKind: 'base-finding' as const, provenance: 'inspected-javascript' as const,
+        description: redactText(item.description), evidence: redactText(item.matchedSource), sourceIdentity, sourceType,
+        location: item.location })),
+      ...obfuscationFindings.map((item) => ({ ruleId: item.ruleId, identity: `obfuscation:${reportIdentity([item.ruleId, sourceIdentity, item.location.line, item.location.column])}`,
+        evidenceCategory: 'obfuscation' as const, evidenceKind: 'base-finding' as const, provenance: 'inspected-javascript' as const,
+        description: redactText(item.description), evidence: redactText(item.matchedSource), sourceIdentity, sourceType, location: item.location })),
+    ];
+    const report = buildModeCanonicalReport({ analysisMode: 'javascript', analyzedInputs: [sourceIdentity], findings, riskAssessment,
+      availability: { lifecycle: NOT_APPLICABLE, javascript: 'analyzed', obfuscation: 'analyzed', dependencies: NOT_APPLICABLE,
+        dependencyReachability: NOT_APPLICABLE, integrity: NOT_APPLICABLE, threatCorrelation: NOT_ANALYZED },
+      javascriptSources: [{ sourceIdentity, sourceType }], limitations: ['JavaScript static indicators do not establish runtime execution.'] });
+    await writeReportFile(reportOptions.outputPath, report, reportOptions.format, [filePath]);
+    return;
+  }
 
   console.log(TOOL_NAME);
   console.log('Analysis mode: JavaScript');
@@ -225,7 +286,7 @@ async function analyzeThreatContext(contextPath: string, reportOptions?: { reado
   console.log('Limitations: Heuristic indicators do not confirm malicious behavior. Caller policies and associations are claims, unreachable records are not proven unused, and package/artifact identity is not inferred from filenames.');
 }
 
-async function analyzePackageJson(packagePath: string): Promise<void> {
+async function analyzePackageJson(packagePath: string, reportOptions?: ReportOptions): Promise<void> {
   const displayPath = sanitizeTerminalText(resolve(packagePath));
 
   const packageJson = await readPackageJson(packagePath);
@@ -240,6 +301,23 @@ async function analyzePackageJson(packagePath: string): Promise<void> {
   const scriptsByName = new Map(
     lifecycleScripts.map((script) => [script.name, script.command]),
   );
+
+  if (reportOptions !== undefined) {
+    const manifest = packageJson as Record<string, unknown>;
+    const name = typeof manifest.name === 'string' ? redactText(manifest.name) : undefined;
+    const version = typeof manifest.version === 'string' ? redactText(manifest.version) : undefined;
+    const observed = name === undefined ? undefined : `${name}${version === undefined ? '' : `@${version}`}`;
+    const inputIdentity = portableReportPath(packagePath);
+    const report = buildModeCanonicalReport({ analysisMode: 'package', analyzedInputs: [inputIdentity],
+      findings: lifecycleReportFindings(findings, inputIdentity), riskAssessment,
+      ...(observed === undefined ? {} : { observedPackageIdentity: observed }),
+      availability: { lifecycle: 'analyzed', javascript: NOT_APPLICABLE, obfuscation: NOT_APPLICABLE, dependencies: NOT_APPLICABLE,
+        dependencyReachability: NOT_APPLICABLE, integrity: NOT_APPLICABLE, threatCorrelation: NOT_ANALYZED },
+      lifecycleScripts: lifecycleScripts.map((item) => ({ name: item.name, commandPresent: item.command.length > 0 })),
+      limitations: ['Lifecycle command text was inspected as data and was not executed.'] });
+    await writeReportFile(reportOptions.outputPath, report, reportOptions.format, [packagePath]);
+    return;
+  }
 
   console.log(TOOL_NAME);
   console.log(`Analyzed file: ${displayPath}`);
@@ -319,7 +397,7 @@ function printDependencyFindings(title: string, findings: DependencyAnalysisResu
   if (findings.length > 0) console.log('Manual review required');
 }
 
-async function analyzeDependencyFiles(manifestPath: string, lockfilePath?: string): Promise<void> {
+async function analyzeDependencyFiles(manifestPath: string, lockfilePath?: string, reportOptions?: ReportOptions): Promise<void> {
   const manifestBuffer = await readBoundedDependencyFile(
     manifestPath, MAX_DEPENDENCY_MANIFEST_BYTES, 'Dependency manifest',
   );
@@ -351,6 +429,38 @@ async function analyzeDependencyFiles(manifestPath: string, lockfilePath?: strin
     obfuscationFindings: [],
     dependencyFindings: result.activeFindings,
   });
+
+  if (reportOptions !== undefined) {
+    const manifestIdentity = result.manifest.name === undefined ? undefined : `${redactText(result.manifest.name)}${result.manifest.version === undefined ? '' : `@${redactText(result.manifest.version)}`}`;
+    const findings: ModeFindingInput[] = result.findings.map((item) => ({
+      ruleId: item.ruleId,
+      identity: `dependency:${reportIdentity([item.ruleId, item.dependencyName, item.dependencyType, item.scope, item.installedPath ?? '', portableReportPath(item.sourceIdentity)])}`,
+      evidenceCategory: 'dependency', evidenceKind: 'base-finding',
+      provenance: item.scope === 'manifest' ? 'dependency-manifest' : item.scope === 'reachable-lockfile' ? 'reachable-lockfile' : 'unreachable-lockfile',
+      description: redactText(item.description), evidence: redactText(`${item.specifier}${item.resolved === undefined ? '' : `; observed source ${item.resolved}`}`),
+      sourceIdentity: portableReportPath(item.sourceIdentity), dependencyScope: item.scope, dependencyName: redactText(item.dependencyName),
+      dependencySpecifier: redactText(item.specifier), dependencyType: item.dependencyType,
+      ...(item.installedPath === undefined ? {} : { installedPath: redactText(item.installedPath) }),
+    }));
+    const graph = result.graph;
+    const report = buildModeCanonicalReport({ analysisMode: 'dependencies', analyzedInputs: [portableReportPath(manifestPath), ...(lockfilePath === undefined ? [] : [portableReportPath(lockfilePath)])],
+      findings, riskAssessment, ...(manifestIdentity === undefined ? {} : { observedPackageIdentity: manifestIdentity }),
+      completeness: result.analysisCompleteness, limitations: result.analysisCompleteness === 'partial' ? ['Some dependency graph relationships were unresolved or unsupported.'] : [],
+      availability: { lifecycle: NOT_APPLICABLE, javascript: NOT_APPLICABLE, obfuscation: NOT_APPLICABLE, dependencies: 'analyzed',
+        dependencyReachability: graph === undefined ? 'unavailable' : 'analyzed', integrity: NOT_APPLICABLE, threatCorrelation: NOT_ANALYZED },
+      dependencyDeclarations: { status: 'analyzed', items: result.manifest.declarations.map((item) => ({ name: redactText(item.name), specifier: redactText(item.specifier), type: item.type, sourceKind: item.classification.kind })) },
+      dependencyGraph: { status: graph === undefined ? 'unavailable' : 'analyzed', nodeCount: graph?.nodes.length ?? null, edgeCount: graph?.edges.length ?? null,
+        unresolvedCount: graph?.unresolvedCount ?? null, reachableCount: graph?.reachableInstalledPaths.size ?? null,
+        unreachableCount: result.lockfile === undefined ? null : result.lockfile.packages.length - (graph?.reachableInstalledPaths.size ?? 0),
+        records: (graph?.nodes ?? []).map((node) => ({ identity: redactText(node.identity), packageName: redactText(node.name), version: node.version === undefined ? null : redactText(node.version),
+          installedPath: node.installedPath === undefined ? null : redactText(node.installedPath), sourceIdentity: portableReportPath(node.sourceIdentity),
+          reachable: node.isRoot || (node.installedPath !== undefined && graph?.reachableInstalledPaths.has(node.installedPath) === true), link: node.link })),
+        edges: (graph?.edges ?? []).map((edge) => ({ fromIdentity: redactText(edge.from), toIdentity: edge.to === null ? null : redactText(edge.to), dependencyName: redactText(edge.dependencyName),
+          sourceCompatibility: edge.sourceCompatibility, versionCompatibility: edge.versionCompatibility, unresolved: edge.unresolved, ...(edge.reason === undefined ? {} : { reason: edge.reason }) })) },
+      dependencyReachability: { available: graph !== undefined, sourceObservations: [], ...(graph === undefined ? { unavailableReason: 'No lockfile was supplied.' } : {}) } });
+    await writeReportFile(reportOptions.outputPath, report, reportOptions.format, [manifestPath, ...(lockfilePath === undefined ? [] : [lockfilePath])]);
+    return;
+  }
 
   console.log(TOOL_NAME);
   console.log('Analysis mode: Dependencies');
@@ -397,6 +507,7 @@ async function analyzeIntegrityArtifact(
   artifactPath: string,
   expectedSources: readonly ExpectedIntegrityMetadata[],
   hashOnly: boolean,
+  reportOptions?: ReportOptions,
 ): Promise<void> {
   if (expectedSources.length > MAX_INTEGRITY_METADATA_SOURCES) throw new Error('Integrity metadata source count exceeds its configured limit.');
   for (const source of expectedSources) {
@@ -411,13 +522,34 @@ async function analyzeIntegrityArtifact(
     }
   }
   const hashes = await hashArtifact(artifactPath);
-  const result = analyzeIntegrity(verifyIntegrity(hashes, expectedSources));
+  const verification = verifyIntegrity(hashes, expectedSources);
+  const result = hashOnly ? { verification, findings: [] } : analyzeIntegrity(verification);
   const riskAssessment = assessRisk({
     lifecycleFindings: [],
     javascriptFindings: [],
     obfuscationFindings: [],
     integrityFindings: result.findings,
   });
+
+  if (reportOptions !== undefined) {
+    const artifactIdentity = portableReportPath(artifactPath);
+    const findings: ModeFindingInput[] = result.findings.map((item) => ({ ruleId: item.ruleId,
+      identity: `integrity:${reportIdentity([item.ruleId, artifactIdentity, item.expectedMetadataIdentity])}`,
+      evidenceCategory: 'integrity', evidenceKind: 'base-finding', provenance: 'integrity-verification', description: redactText(item.description),
+      evidence: redactText(`${item.verificationStatus}${item.algorithm === undefined ? '' : ` ${item.algorithm}`}`), sourceIdentity: artifactIdentity,
+      integrityStatus: item.verificationStatus }));
+    const report = buildModeCanonicalReport({ analysisMode: hashOnly ? 'hash' : 'integrity', analyzedInputs: [artifactIdentity], findings, riskAssessment,
+      availability: { lifecycle: NOT_APPLICABLE, javascript: NOT_APPLICABLE, obfuscation: NOT_APPLICABLE, dependencies: NOT_APPLICABLE,
+        dependencyReachability: NOT_APPLICABLE, integrity: hashOnly ? 'unverified' : 'analyzed', threatCorrelation: NOT_ANALYZED },
+      integrity: { status: hashOnly ? 'unverified' : 'analyzed', findingCount: findings.length,
+        results: verification.entries.map((entry) => ({ identity: redactText(entry.identity), verificationStatus: entry.status,
+          ...(entry.selectedAlgorithm === undefined ? {} : { selectedAlgorithm: entry.selectedAlgorithm }),
+          ...(result.findings.find((finding) => finding.expectedMetadataIdentity === entry.identity) === undefined ? {} : { ruleId: result.findings.find((finding) => finding.expectedMetadataIdentity === entry.identity)!.ruleId }) })).sort((a,b) => a.identity.localeCompare(b.identity)),
+        artifactSize: verification.artifactSize, digests: verification.digests,
+        limitation: hashOnly ? 'Hash-only mode computes bytes and does not verify against expected metadata.' : 'Digest agreement does not establish publisher authenticity or malware safety.' } });
+    await writeReportFile(reportOptions.outputPath, report, reportOptions.format, [artifactPath]);
+    return;
+  }
 
   console.log(TOOL_NAME);
   console.log(`Analysis mode: ${hashOnly ? 'Artifact Hash' : 'Package Integrity'}`);
@@ -479,9 +611,23 @@ async function expectedIntegrityFromLockfile(lockfilePath: string, packagePath: 
   return { identity, ...(matches[0].integrity === undefined ? {} : { metadata: matches[0].integrity }) };
 }
 
-export async function runCli(args: readonly string[] = process.argv.slice(2)): Promise<void> {
+async function runCliInternal(args: readonly string[]): Promise<void> {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+    console.log(USAGE);
+    process.exitCode = 0;
+    return;
+  }
+  if (args.length === 1 && (args[0] === '--version' || args[0] === '-v')) {
+    console.log(`npm-sentinel v${PACKAGE_VERSION}`);
+    process.exitCode = 0;
+    return;
+  }
+  const suffix = reportSuffix(args);
+  if (suffix.invalid) { invalidArguments(); return; }
+  args = suffix.baseArgs;
+  const reportOptions = suffix.options;
   if (args[0] === '--compare') {
-    if (args.length !== 3 || args[1] === undefined || args[1].length === 0 || args[1].startsWith('-') || args[2] === undefined || args[2].length === 0 || args[2].startsWith('-')) { invalidArguments(); return; }
+    if (reportOptions !== undefined || args.length !== 3 || args[1] === undefined || args[1].length === 0 || args[1].startsWith('-') || args[2] === undefined || args[2].length === 0 || args[2].startsWith('-')) { invalidArguments(); return; }
     try {
       const baseline = parseJsonReport(await readReportFile(args[1]));
       const current = parseJsonReport(await readReportFile(args[2]));
@@ -496,13 +642,9 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
   }
   if (args[0] === '--threats') {
     const contextPath = args[1] === '--context' ? args[2] : undefined;
-    const defaultMode = args.length === 3 && contextPath !== undefined && contextPath.length > 0 && !contextPath.startsWith('-');
-    const reportMode = args.length === 7 && contextPath !== undefined && contextPath.length > 0 && !contextPath.startsWith('-') &&
-      args[3] === '--format' && ['json','html','markdown','sarif'].includes(args[4] ?? '') && args[5] === '--output' &&
-      args[6] !== undefined && args[6].length > 0 && !args[6].startsWith('-');
-    if (!defaultMode && !reportMode) { invalidArguments(); return; }
+    if (args.length !== 3 || contextPath === undefined || contextPath.length === 0 || contextPath.startsWith('-')) { invalidArguments(); return; }
     try {
-      await analyzeThreatContext(contextPath!, reportMode ? { format: args[4] as 'json' | 'html' | 'markdown' | 'sarif', outputPath: args[6]! } : undefined);
+      await analyzeThreatContext(contextPath, reportOptions);
       process.exitCode = 0;
     } catch (error) {
       console.error(`${TOOL_NAME}: ${safeReportingError(error)}`);
@@ -517,11 +659,10 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
       return;
     }
     try {
-      await analyzeIntegrityArtifact(artifactPath, [], true);
+      await analyzeIntegrityArtifact(artifactPath, [], true, reportOptions);
       process.exitCode = 0;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      console.error(`${TOOL_NAME}: ${cliErrorText(error, reportOptions !== undefined)}`);
       process.exitCode = 1;
     }
     return;
@@ -546,11 +687,10 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
       const expectedSources = explicitExpected
         ? [{ identity: 'cli:--expected', metadata: optionValue! }]
         : [await expectedIntegrityFromLockfile(optionValue!, secondValue!)];
-      await analyzeIntegrityArtifact(artifactPath, expectedSources, false);
+      await analyzeIntegrityArtifact(artifactPath, expectedSources, false, reportOptions);
       process.exitCode = 0;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      console.error(`${TOOL_NAME}: ${cliErrorText(error, reportOptions !== undefined)}`);
       process.exitCode = 1;
     }
     return;
@@ -569,11 +709,10 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
       return;
     }
     try {
-      await analyzeDependencyFiles(manifestPath, lockfilePath);
+      await analyzeDependencyFiles(manifestPath, lockfilePath, reportOptions);
       process.exitCode = 0;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      console.error(`${TOOL_NAME}: ${cliErrorText(error, reportOptions !== undefined)}`);
       process.exitCode = 1;
     }
     return;
@@ -595,11 +734,10 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
 
     const sourceType: JavaScriptSourceType = scriptOption === '--script' ? 'script' : 'module';
     try {
-      await analyzeJavaScript(filePath, sourceType);
+      await analyzeJavaScript(filePath, sourceType, reportOptions);
       process.exitCode = 0;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+      console.error(`${TOOL_NAME}: ${cliErrorText(error, reportOptions !== undefined)}`);
       process.exitCode = 1;
     }
     return;
@@ -617,13 +755,65 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
   }
 
   try {
-    await analyzePackageJson(packagePath);
+    await analyzePackageJson(packagePath, reportOptions);
     process.exitCode = 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown error';
-
-    console.error(`${TOOL_NAME}: ${sanitizeTerminalText(message)}`);
+    console.error(`${TOOL_NAME}: ${cliErrorText(error, reportOptions !== undefined)}`);
     process.exitCode = 1;
+  }
+}
+
+/** Capture, redact, and bound terminal output before emitting any result. */
+export async function runCli(args: readonly string[] = process.argv.slice(2)): Promise<void> {
+  const originalLog = console.log;
+  const originalError = console.error;
+  const pending: Array<{ readonly stream: 'stdout' | 'stderr'; readonly text: string }> = [];
+  let redactionWork = 0;
+  let outputBytes = 0;
+  let failedClosed = false;
+  const capture = (stream: 'stdout' | 'stderr') => (...values: unknown[]): void => {
+    if (failedClosed) return;
+    try {
+      // Current CLI call sites pass primitives. Reject objects rather than
+      // invoking caller-defined coercion or inspection behavior.
+      if (values.some((value) => typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')) {
+        throw new Error('Unsupported terminal output value.');
+      }
+      const raw = formatTerminal(...values);
+      redactionWork += raw.length;
+      if (redactionWork > MAX_REDACTION_WORK) throw new Error('Terminal redaction work limit exceeded.');
+      const text = sanitizeTerminalText(redactText(raw));
+      outputBytes += Buffer.byteLength(text, 'utf8') + 1;
+      if (outputBytes > MAX_SERIALIZED_REPORT_BYTES) throw new Error('Terminal output limit exceeded.');
+      pending.push({ stream, text });
+    } catch {
+      failedClosed = true;
+      pending.length = 0;
+      process.exitCode = 1;
+    }
+  };
+
+  console.log = capture('stdout');
+  console.error = capture('stderr');
+  try {
+    await runCliInternal(args);
+  } catch {
+    // Never fall back to formatting an unexpected error into raw output.
+    failedClosed = true;
+    pending.length = 0;
+    process.exitCode = 1;
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+
+  if (failedClosed) {
+    process.exitCode = 1;
+    return;
+  }
+  for (const item of pending) {
+    if (item.stream === 'stdout') originalLog(item.text);
+    else originalError(item.text);
   }
 }
 

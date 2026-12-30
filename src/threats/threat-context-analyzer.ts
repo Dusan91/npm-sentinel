@@ -17,6 +17,8 @@ import { validateThreatContext, MAX_THREAT_CONTEXT_FILE_BYTES, MAX_THREAT_REFERE
 import { analyzeThreats } from './threat-detection-engine.js';
 import type { ThreatAnalysisContext, ThreatAnalysisResult } from './threat.types.js';
 import type { DependencyAnalysisResult } from '../dependencies/dependency.types.js';
+import type { LifecycleScript } from '../scanners/lifecycle-scanner.js';
+import type { IntegrityAnalysisResult } from '../integrity/integrity.types.js';
 
 export interface ThreatContextRun {
   readonly context: ThreatAnalysisContext;
@@ -25,6 +27,8 @@ export interface ThreatContextRun {
   readonly inputContentIdentities: readonly { readonly identity: string; readonly digest: string }[];
   readonly dependencyAnalysis: DependencyAnalysisResult;
   readonly result: ThreatAnalysisResult;
+  readonly lifecycleScripts: readonly LifecycleScript[];
+  readonly integrityAnalysis?: IntegrityAnalysisResult;
 }
 
 function decodeUtf8(bytes: Buffer, label: string): string {
@@ -122,6 +126,7 @@ export async function analyzeThreatContextFile(contextFilePath: string): Promise
     obfuscationFindings.push(...detectObfuscationIndicators(source, input.path, sourceType));
   }
   const integrityFindings: unknown[] = [];
+  let integrityAnalysis: IntegrityAnalysisResult | undefined;
   if (context.artifact !== undefined) {
     const artifactPath = resolve(dirname(absoluteContext), context.artifact.path);
     await rejectSymlinkPath(artifactPath, dirname(absoluteContext));
@@ -136,11 +141,12 @@ export async function analyzeThreatContextFile(contextFilePath: string): Promise
       if (record.length !== 1) throw new Error('Threat artifact lockfile package selection is missing or ambiguous.');
       expectedSources.push({ identity: `lockfile:${context.artifact.lockfilePackagePath}`, ...(record[0]!.integrity === undefined ? {} : { metadata: record[0]!.integrity }) });
     }
-    const integrity = analyzeIntegrity(verifyIntegrity(hashes, expectedSources));
-    integrityFindings.push(...integrity.findings);
+    integrityAnalysis = analyzeIntegrity(verifyIntegrity(hashes, expectedSources));
+    integrityFindings.push(...integrityAnalysis.findings);
   }
   const findings = { lifecycleFindings, javascriptFindings, obfuscationFindings, dependencyFindings: dependencyAnalysis.findings,
     integrityFindings, activeDependencyFindings: dependencyAnalysis.activeFindings, lifecycleScripts };
   const result = analyzeThreats(context, findings, dependencyAnalysis);
-  return { context, contextPath: absoluteContext, analyzedInputs, inputContentIdentities, dependencyAnalysis, result };
+  return { context, contextPath: absoluteContext, analyzedInputs, inputContentIdentities, dependencyAnalysis, result, lifecycleScripts,
+    ...(integrityAnalysis === undefined ? {} : { integrityAnalysis }) };
 }

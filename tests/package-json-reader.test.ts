@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { scanLifecycleScripts } from '../src/scanners/lifecycle-scanner.js';
 import { readPackageJson } from '../src/scanners/package-json-reader.js';
+import { MAX_PACKAGE_JSON_BYTES } from '../src/scanners/package-json-reader.js';
 
 describe('readPackageJson', () => {
   let testDirectory: string | undefined;
@@ -52,6 +53,24 @@ describe('readPackageJson', () => {
     await writeFile(filePath, '{}', 'utf8');
 
     await expect(readPackageJson(filePath)).resolves.toEqual({});
+  });
+
+  it('accepts the exact bounded manifest size and rejects one byte over', async () => {
+    const exactPath = path.join(getTestDirectory(), 'exact.json');
+    const exact = `{}${' '.repeat(MAX_PACKAGE_JSON_BYTES - 2)}`;
+    await writeFile(exactPath, exact, 'utf8');
+    await expect(readPackageJson(exactPath)).resolves.toEqual({});
+    const overPath = path.join(getTestDirectory(), 'over.json');
+    await writeFile(overPath, `${exact} `, 'utf8');
+    await expect(readPackageJson(overPath)).rejects.toThrow(/Unable to read Package JSON/);
+  });
+
+  it('rejects a final-component symlink', async () => {
+    const realPath = path.join(getTestDirectory(), 'real.json');
+    const linkPath = path.join(getTestDirectory(), 'link.json');
+    await writeFile(realPath, '{}', 'utf8');
+    await symlink(realPath, linkPath);
+    await expect(readPackageJson(linkPath)).rejects.toThrow(/Unable to read Package JSON/);
   });
 
   it('preserves non-string script values for the scanner to validate', async () => {

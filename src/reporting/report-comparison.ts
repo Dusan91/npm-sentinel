@@ -12,8 +12,10 @@ export function compareReports(baselineInput: unknown, currentInput: unknown): R
     JSON.stringify(baseline.packageIdentities.installedInstances) === JSON.stringify(current.packageIdentities.installedInstances) &&
     baseline.scope.completeness === current.scope.completeness && JSON.stringify(baseline.analyzedInputs) === JSON.stringify(current.analyzedInputs) &&
     baseline.scope.configurationIdentity === current.scope.configurationIdentity && baseline.scope.ruleSetIdentity === current.scope.ruleSetIdentity &&
-    baseline.scope.contentIdentity === current.scope.contentIdentity &&
     JSON.stringify(baseline.scope.availableAnalyzers) === JSON.stringify(current.scope.availableAnalyzers);
+  const inputContentStatus = baseline.scope.contentIdentity === null || current.scope.contentIdentity === null ? 'unavailable'
+    : baseline.scope.contentIdentity === current.scope.contentIdentity ? 'same' : 'changed';
+  const inputContentChanged = inputContentStatus === 'changed';
   const before = new Map<string, CanonicalFinding | CanonicalThreat>(); const after = new Map<string, CanonicalFinding | CanonicalThreat>();
   for (const [kind, list] of [['base', baseline.baseFindings], ['threat', baseline.threats]] as const) for (const item of list) before.set(`${kind}:${item.fingerprint}`, item);
   for (const [kind, list] of [['base', current.baseFindings], ['threat', current.threats]] as const) for (const item of list) after.set(`${kind}:${item.fingerprint}`, item);
@@ -25,7 +27,9 @@ export function compareReports(baselineInput: unknown, currentInput: unknown): R
   }
   for (const [key, item] of before) if (!after.has(key)) entries.push({ fingerprint: item.fingerprint, kind: item.kind, status: 'not-observed', ruleId: item.ruleId, scopeQualified: compatibleScope });
   entries.sort((a,b) => a.kind.localeCompare(b.kind) || a.fingerprint.localeCompare(b.fingerprint));
-  return { schemaVersion: '1.1.0', compatibleScope, scopeExplanation: compatibleScope ? 'Mode, tool, rules, analyzer availability, package identities, input identities, configuration identity, and completeness are compatible.' : 'Analysis scope or configuration differs; absent findings are not described as resolved.', findings: entries,
+  return { schemaVersion: '1.2.0', compatibleScope, inputContentChanged, inputContentStatus, scopeExplanation: compatibleScope
+      ? (inputContentStatus === 'changed' ? 'Analysis mode, tool, rules, analyzer availability, package identities, input identities, configuration identity, and completeness are compatible; input content changed.' : inputContentStatus === 'unavailable' ? 'Analysis scope is compatible, but input content identity is unavailable.' : 'Mode, tool, rules, analyzer availability, package identities, input identities, configuration identity, completeness, and input content are compatible.')
+      : 'Analysis scope or configuration differs; absent findings are not described as resolved.', findings: entries,
     riskScoreChange: { available: false, explanation: compatibleScope && baseline.scope.completeness === 'complete' && current.scope.completeness === 'complete'
       ? 'Score arithmetic is internally consistent, but canonical reports omit raw analyzer inputs needed for independent risk recomputation; imported score claims are not compared.'
       : 'Risk scores are withheld because scope or completeness differs.' } };

@@ -1,0 +1,45 @@
+name: Local security gates
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Enable pinned pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.12.2 --activate
+      - name: Install locked dependencies without lifecycle hooks
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Typecheck
+        run: pnpm run typecheck
+      - name: Full tests
+        run: pnpm test
+      - name: Security regression tests
+        run: pnpm run test:security
+      - name: Bounded fuzz tests
+        run: pnpm run test:fuzz
+      - name: Build
+        run: pnpm run build
+      - name: Compiled CLI terminal and report matrix
+        run: pnpm run test:terminal
+      - name: Verify package contents
+        run: node scripts/check-package.mjs
+      - name: Generate offline SBOM
+        run: pnpm run sbom

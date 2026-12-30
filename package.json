@@ -2,13 +2,49 @@
   "name": "npm-sentinel",
   "version": "1.0.0",
   "type": "module",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "description": "Offline defensive analyzer for npm supply-chain security indicators.",
+  "main": "./dist/cli.js",
+  "bin": {
+    "npm-sentinel": "./dist/cli.js"
   },
-  "keywords": [],
-  "author": "",
+  "files": [
+    "dist/**",
+    "reports/*.cdx.json",
+    "README.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "docs/**"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "packageManager": "pnpm@9.12.2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dusan91/npm-sentinel.git"
+  },
+  "homepage": "https://github.com/Dusan91/npm-sentinel",
+  "bugs": {
+    "url": "https://github.com/Dusan91/npm-sentinel/issues"
+  },
+  "keywords": [
+    "npm",
+    "supply-chain-security",
+    "static-analysis",
+    "offline",
+    "security"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:security": "vitest run tests/dependency-analysis.test.ts tests/integrity-analysis.test.ts tests/threat-analysis.test.ts src/reporting/reporting.test.ts",
+    "test:fuzz": "vitest run tests/fuzz-security.test.ts",
+    "test:terminal": "node scripts/check-terminal-output.mjs",
+    "benchmark": "node --import tsx benchmarks/run.ts",
+    "sbom": "node scripts/generate-sbom.mjs reports/npm-sentinel.cdx.json",
+    "verify": "node scripts/verify.mjs"
+  },
   "license": "ISC",
   "devDependencies": {
     "@types/node": "^26.6.12",

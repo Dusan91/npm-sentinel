@@ -1,16 +1,20 @@
-import { readFile } from 'node:fs/promises';
+import { readBoundedDependencyFile } from '../dependencies/dependency-reader.js';
 import type { PackageJson } from './lifecycle-scanner.js';
+
+/** Lifecycle mode has a separate 16 MiB ceiling; dependency mode remains at 1 MiB. */
+export const MAX_PACKAGE_JSON_BYTES = 16_777_216;
 
 export async function readPackageJson(filePath: string): Promise<PackageJson> {
   let contents: string;
 
   try {
-    contents = await readFile(filePath, 'utf8');
+    const bytes = await readBoundedDependencyFile(filePath, MAX_PACKAGE_JSON_BYTES, 'Package JSON');
+    contents = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch (error) {
-    if (isNodeError(error) && error.code === 'ENOENT') {
-      throw new Error(`Package JSON file not found: ${filePath}`, { cause: error });
+    const missingCause = findCauseCode(error, 'ENOENT');
+    if (missingCause !== undefined) {
+      throw new Error(`Package JSON file not found: ${filePath}`, { cause: missingCause });
     }
-
     throw new Error(`Unable to read Package JSON file: ${filePath}`, { cause: error });
   }
 
@@ -36,9 +40,14 @@ export async function readPackageJson(filePath: string): Promise<PackageJson> {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 }
 
-function isNodeError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && 'code' in error;
+function findCauseCode(error: unknown, code: string): Error | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
+    if ('code' in current && current.code === code) return current;
+    current = current.cause;
+  }
+  return undefined;
 }
