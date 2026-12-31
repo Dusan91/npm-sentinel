@@ -1,5 +1,7 @@
 # Release candidate checklist
 
+- [ ] For v1.3.1, verify the optional Darwin MCP lock descriptor, supervisor trust contract, and confirmed worker-exit lifecycle using the repeated synthetic SIGKILL probes.
+- [ ] Confirm package and REST API metadata are 1.3.1 while CLI, SDK, MCP server, report-tool identity, and report schema remain 1.2.0 for compatibility.
 - [ ] Review `git diff` and confirm no generated temporary files or secrets.
 - [ ] Confirm version and package metadata, then run `pnpm run verify` and inspect its typecheck, full test, security, fuzz, build, SBOM and package-content gates.
 - [ ] Run `pnpm run benchmark`; retain environment and dataset notes with the release evidence.
@@ -15,10 +17,10 @@
 - [ ] Review `docs/rest-api.md` and `docs/architecture.md`; verify only loopback binding, bearer authentication, fixed workspace, explicit allowlist, duplicate-key rejection, request/response budgets and worker lifecycle behavior.
 - [ ] Run `pnpm run test:api` against the compiled `npm-sentinel-api`; exercise all eight operations, all disabled-operation behavior, strict Host/Origin checks, worker cancellation, rate limits, malformed IPC, and graceful shutdown.
 - [ ] Verify REST returns the existing Public SDK semantics and canonical report schema 1.2.0, including NPM-001/NPM-002, risk 30/100, MEDIUM, and malware verdict Unknown for `fixtures/security/multiple-indicators/package.json`.
-- [ ] Inspect the v1.3.0 tarball, including `dist/api/cli.js`, `dist/api/server.js`, and `dist/mcp/analysis-worker.js`, with lifecycle scripts disabled.
+- [ ] Inspect the v1.3.1 tarball, including `dist/api/cli.js`, `dist/api/server.js`, and `dist/mcp/analysis-worker.js`, with lifecycle scripts disabled.
 - [x] Review Fastify 5.12.10's exact lockfile integrity and transitive graph; `pnpm audit --prod` reported no known vulnerabilities. `npm audit signatures` checked 321 package signatures and 107 attestations in the installed tree.
-- [ ] Obtain an independent security audit of the completed v1.3.0 implementation before release.
-- [x] Record runtime and install evidence separately: the current runtime is Node 22.23.1; a fresh offline production install from the v1.3.0 manifest and lockfile succeeded on Node 22.23.1 with lifecycle scripts disabled. Node 20 is below the declared v1.3.0 engine floor.
+- [x] Independent lifecycle security audit and LOW-severity test-cleanup remediation completed; run final v1.3.1 release verification before release.
+- [x] Record runtime and install evidence separately: the current runtime is Node 22.23.1; the fresh offline production install from the v1.3.0 manifest and lockfile succeeded on Node 22.23.1 with lifecycle scripts disabled. Node 20 is below the declared v1.3.1 engine floor; recheck the v1.3.1 clean install before release.
 - [ ] Review schema 1.2.0 availability semantics and remaining resource-boundary evidence in `docs/resource-limits.md`.
 - [ ] Obtain explicit human approval before creating a tag or publishing. No automation in this repository publishes or deploys.
 

@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { closeSync, openSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
@@ -158,5 +161,42 @@ describe('MCP worker response and lifecycle controls', () => {
     await expect(activeWork).rejects.toThrow('WORKER_FAILURE');
     expect(active.kills).toContain('SIGTERM');
     expect(shutdownManager.activeCount).toBe(0);
+  });
+
+  it('passes a trusted lock descriptor only in a dedicated stdio slot', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sentinel-lock-fd-'));
+    const fd = openSync(join(directory, 'lock'), 'w+');
+    let stdio: unknown;
+    const child = new SyntheticChild();
+    const manager = new WorkerManager(directory, 1_000, ((...args: unknown[]) => {
+      stdio = (args[2] as { stdio?: unknown }).stdio;
+      return child;
+    }) as unknown as typeof spawn, fd);
+    try {
+      const pending = manager.run('scan_package', { path: 'package.json' }, new AbortController().signal);
+      expect(stdio).toEqual(['ignore', 'ignore', 'pipe', 'ipc', fd]);
+      child.respond({ ok: true, value: { analysisMode: 'package' } }); child.finish(0);
+      await expect(pending).resolves.toEqual({ analysisMode: 'package' });
+      await manager.close();
+    } finally { closeSync(fd); rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it('waits for confirmed close after escalating shutdown to SIGKILL', async () => {
+    class StubbornChild extends SyntheticChild {
+      override kill(signal: NodeJS.Signals): boolean { this.kills.push(signal); return true; }
+    }
+    const child = new StubbornChild();
+    const manager = new WorkerManager('/tmp', 10_000, fakeSpawner(child));
+    const running = manager.run('scan_package', { path: 'package.json' }, new AbortController().signal);
+    let closeCompleted = false;
+    const closing = manager.close().then(() => { closeCompleted = true; });
+    await new Promise((resolve) => setTimeout(resolve, 760));
+    expect(child.kills).toContain('SIGTERM');
+    expect(child.kills).toContain('SIGKILL');
+    expect(closeCompleted).toBe(false);
+    child.finish(null, 'SIGKILL');
+    await closing;
+    await expect(running).rejects.toThrow('WORKER_FAILURE');
+    expect(closeCompleted).toBe(true);
   });
 });

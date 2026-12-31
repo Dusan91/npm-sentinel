@@ -14,7 +14,7 @@ The aggregate outstanding serialized JSON-RPC output budget is 16 MiB, including
 
 ## Runtime and dependency notes
 
-The v1.3.0 package declares Node.js 22.12 or later. The v1.2.0 CLI/SDK/MCP baseline passed on Node.js 20.20.2 and 22.23.1 with the existing installed tree. A clean strict-engine install on Node 20 was already incompatible with the SDK graph's `@hono/node-server@2.2.0` engine declaration; the v1.3.0 REST dependency graph also includes packages declaring Node 22. A fresh clean install is checked separately from runtime verification.
+The v1.3.1 package declares Node.js 22.12 or later. Package and REST API release metadata are 1.3.1; CLI, Public SDK, MCP server, report-tool identity, and canonical report schema remain 1.2.0 for compatibility. The v1.2.0 CLI/SDK/MCP baseline passed on Node.js 20.20.2 and 22.23.1 with the existing installed tree. A clean strict-engine install on Node 20 was already incompatible with the SDK graph's `@hono/node-server@2.2.0` engine declaration; the REST dependency graph also includes packages declaring Node 22. A fresh clean install is checked separately from runtime verification.
 
 Exact dependency versions and integrity values are in the lockfile and the SBOM. Registry provenance metadata was available during dependency review, but this project does not claim a cryptographic provenance verification result. No fresh advisory assessment is implied by the local verification workflow.
 
@@ -32,6 +32,10 @@ npm-sentinel-mcp \
 `--workspace` and `--allow-tools` are required. The only optional override is a bounded deadline. The executable rejects unknown, duplicate, or malformed tool names. The allowlist controls both tool discovery and direct invocation; unlisted tools are not registered. MCP clients cannot change workspace, allowlist, deadline, process environment, executable, or runtime flags. Tool annotations are descriptive and are not authorization controls.
 
 The host that starts this process establishes trusted identity and policy. This local STDIO server does not authenticate individual users or agents sharing a transport. Configure an explicit executable path and trusted workspace in the host. Do not grant the process a broader workspace than the task needs.
+
+### Optional inherited lock descriptor
+
+On Darwin only, a trusted external supervisor may pass an already-open regular-file descriptor for an exclusively `flock`-locked session file. Set `NPM_SENTINEL_LOCK_FD` to the inherited descriptor number and `NPM_SENTINEL_LOCK_OWNERSHIP=supervisor-darwin-flock-exclusive-v1` in the MCP process environment. The server rejects malformed, closed, non-file, or unasserted descriptors. It does not acquire, unlock, reopen, or prove ownership of the lock; the marker is a trust assertion by the supervisor, not cryptographic evidence. Darwin `flock` references survive descriptor inheritance and remain held until the final inherited descriptor closes. The worker receives the descriptor in a dedicated stdio slot, separate from STDOUT, STDERR, and IPC. Shutdown waits for confirmed worker exit after SIGTERM/SIGKILL. Without these environment variables the standalone MCP behavior is unchanged. This contract does not generalize to POSIX record locks or other operating systems.
 
 ## Tools
 

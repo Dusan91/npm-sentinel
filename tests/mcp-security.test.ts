@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -33,5 +33,25 @@ describe('MCP startup authorization boundary', () => {
   it('accepts an explicitly authorized workspace and empty deny-all policy', async () => {
     const app = createMcpServer({ workspaceRoot: workspace(), allowedTools: [] });
     await app.close();
+  });
+
+  it('rejects invalid, closed, and non-file inherited lock descriptors', () => {
+    const root = workspace();
+    expect(() => createMcpServer({ workspaceRoot: root, allowedTools: [], lockFd: 2 })).toThrow();
+    expect(() => createMcpServer({ workspaceRoot: root, allowedTools: [], lockFd: 999_999 })).toThrow();
+    expect(() => createMcpServer({ workspaceRoot: root, allowedTools: [], lockFd: 999_999, lockOwnership: 'supervisor-darwin-flock-exclusive-v1' })).toThrow();
+    expect(() => createMcpServer({ workspaceRoot: root, allowedTools: [], lockOwnership: 'supervisor-darwin-flock-exclusive-v1' })).toThrow();
+  });
+
+  it('requires explicit supervisor ownership assertion for a valid lock descriptor', async () => {
+    const root = workspace();
+    const fd = openSync(join(root, 'synthetic-lock'), 'w+');
+    try {
+      expect(() => createMcpServer({ workspaceRoot: root, allowedTools: [], lockFd: fd })).toThrow();
+      if (process.platform === 'darwin') {
+        const app = createMcpServer({ workspaceRoot: root, allowedTools: [], lockFd: fd, lockOwnership: 'supervisor-darwin-flock-exclusive-v1' });
+        await app.close();
+      }
+    } finally { closeSync(fd); }
   });
 });

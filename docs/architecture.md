@@ -16,6 +16,8 @@ Each worker is limited to a 256 MiB V8 old-space heap and a bounded execution de
 
 At most two analysis children run at a time. Capacity exhaustion is rejected immediately. Client disconnects cancel the worker; deadlines and shutdown terminate children with escalation. Request, response, connection, header, timeout, rate, and aggregate in-flight byte budgets are documented in [resource limits](resource-limits.md). Slow HTTP clients retain response budget until the socket finishes or closes.
 
+MCP optionally accepts a supervisor-inherited Darwin `flock` descriptor through `NPM_SENTINEL_LOCK_FD` with the `NPM_SENTINEL_LOCK_OWNERSHIP=supervisor-darwin-flock-exclusive-v1` assertion. Startup validates that the descriptor is an open regular file, then every analysis worker inherits it on a dedicated stdio slot. Presence and `fstat` do not prove a lock was acquired; ownership is contractual with the trusted supervisor. No process explicitly unlocks the shared flock. MCP shutdown waits until each worker has exited, including SIGKILL escalation, before completing session cleanup. This is Darwin-specific; no lock descriptor is used in standalone mode.
+
 ## Stable semantics
 
 Analysis success is HTTP 200 independent of risk classification. Malware verdict stays `Unknown`. Hash-only status stays unverified. Report generation and comparison reuse existing SDK operations and do not write to arbitrary paths. The API does not alter CLI, SDK, or MCP operation contracts.

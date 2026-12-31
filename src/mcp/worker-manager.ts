@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { fstatSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MAX_OUTGOING_RESPONSE_BYTES, MAX_WORKER_LIMIT, MAX_WORKER_REQUEST_BYTES, WORKER_OLD_SPACE_MB, type WorkerRequest, type WorkerResponse } from './mcp.types.js';
 
@@ -6,13 +7,20 @@ export class WorkerManager {
   readonly #workspaceRoot: string;
   readonly #deadlineMs: number;
   readonly #spawnWorker: typeof spawn;
+  readonly #lockFd: number | undefined;
   readonly #active = new Set<ChildProcess>();
   #closed = false;
 
-  constructor(workspaceRoot: string, deadlineMs: number, spawnWorker: typeof spawn = spawn) {
+  constructor(workspaceRoot: string, deadlineMs: number, spawnWorker: typeof spawn = spawn, lockFd?: number) {
     this.#workspaceRoot = workspaceRoot;
     this.#deadlineMs = deadlineMs;
     this.#spawnWorker = spawnWorker;
+    if (lockFd !== undefined) {
+      if (!Number.isSafeInteger(lockFd) || lockFd < 3) throw new Error('INVALID_LOCK_DESCRIPTOR');
+      try { if (!fstatSync(lockFd).isFile()) throw new Error(); }
+      catch { throw new Error('INVALID_LOCK_DESCRIPTOR'); }
+    }
+    this.#lockFd = lockFd;
   }
 
   get activeCount(): number { return this.#active.size; }
@@ -31,7 +39,7 @@ export class WorkerManager {
       cwd: this.#workspaceRoot,
       env: {},
       shell: false,
-      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      stdio: this.#lockFd === undefined ? ['ignore', 'ignore', 'pipe', 'ipc'] : ['ignore', 'ignore', 'pipe', 'ipc', this.#lockFd],
     });
     this.#active.add(child);
     let response: WorkerResponse | undefined;
@@ -42,8 +50,12 @@ export class WorkerManager {
     const stop = (reason: string): void => {
       if (settled || failure !== undefined) return;
       failure = new Error(reason);
-      child.kill('SIGTERM');
-      escalation = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 500);
+      try { child.kill('SIGTERM'); } catch { /* retain capacity until confirmed close */ }
+      escalation = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill('SIGKILL'); } catch { /* retain capacity until confirmed close */ }
+        }
+      }, 500);
       escalation.unref();
     };
     return await new Promise<unknown>((resolve, reject) => {
@@ -81,13 +93,26 @@ export class WorkerManager {
   async close(): Promise<void> {
     this.#closed = true;
     const children = [...this.#active];
-    for (const child of children) child.kill('SIGTERM');
     await Promise.all(children.map((child) => new Promise<void>((resolve) => {
-      if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
-      const onClose = (): void => { clearTimeout(timer); resolve(); };
-      const timer = setTimeout(() => { child.off('close', onClose); child.kill('SIGKILL'); resolve(); }, 700);
-      timer.unref();
+      let finished = false;
+      let escalation: ReturnType<typeof setTimeout> | undefined;
+      const onClose = (): void => {
+        if (finished) return;
+        finished = true;
+        if (escalation) clearTimeout(escalation);
+        child.off('close', onClose);
+        resolve();
+      };
       child.once('close', onClose);
+      if (child.exitCode !== null || child.signalCode !== null) { onClose(); return; }
+      try { child.kill('SIGTERM'); } catch { /* fail closed: wait for observed close */ }
+      if (finished) return;
+      escalation = setTimeout(() => {
+        if (finished) return;
+        if (child.exitCode !== null || child.signalCode !== null) { onClose(); return; }
+        try { child.kill('SIGKILL'); } catch { /* fail closed: wait for observed close */ }
+      }, 700);
+      escalation.unref();
     })));
   }
 }

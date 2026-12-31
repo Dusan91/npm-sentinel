@@ -2,7 +2,7 @@
 import { runMcpStdio } from './server.js';
 import { MCP_TOOL_NAMES, type McpToolName } from './mcp.types.js';
 
-function parseArguments(args: readonly string[]): { workspaceRoot: string; allowedTools: McpToolName[]; executionDeadlineMs?: number } {
+function parseArguments(args: readonly string[]): { workspaceRoot: string; allowedTools: McpToolName[]; executionDeadlineMs?: number; lockFd?: number; lockOwnership?: 'supervisor-darwin-flock-exclusive-v1' } {
   let workspaceRoot: string | undefined;
   let allowedTools: McpToolName[] | undefined;
   let executionDeadlineMs: number | undefined;
@@ -20,7 +20,17 @@ function parseArguments(args: readonly string[]): { workspaceRoot: string; allow
     } else throw new Error();
   }
   if (!workspaceRoot || !allowedTools) throw new Error();
-  return { workspaceRoot, allowedTools, ...(executionDeadlineMs === undefined ? {} : { executionDeadlineMs }) };
+  const rawLockFd = process.env.NPM_SENTINEL_LOCK_FD;
+  const rawLockOwnership = process.env.NPM_SENTINEL_LOCK_OWNERSHIP;
+  let lockFd: number | undefined;
+  if (rawLockFd !== undefined) {
+    if (!/^(?:[3-9]|[1-9][0-9]{1,8})$/.test(rawLockFd)) throw new Error();
+    lockFd = Number(rawLockFd);
+    if (!Number.isSafeInteger(lockFd) || rawLockOwnership !== 'supervisor-darwin-flock-exclusive-v1') throw new Error();
+  } else if (rawLockOwnership !== undefined) {
+    throw new Error();
+  }
+  return { workspaceRoot, allowedTools, ...(executionDeadlineMs === undefined ? {} : { executionDeadlineMs }), ...(lockFd === undefined ? {} : { lockFd, lockOwnership: 'supervisor-darwin-flock-exclusive-v1' as const }) };
 }
 
 try {

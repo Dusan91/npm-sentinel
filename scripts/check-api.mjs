@@ -73,7 +73,7 @@ try {
   if (!listening) throw new Error('API did not start');
   const version = await fetch(`${base}/api/v1/version`, { headers: { authorization: `Bearer ${token}` } });
   const versionInfo = await version.json();
-  if (versionInfo.version !== '1.3.0' || versionInfo.sdkVersion !== '1.2.0' || versionInfo.reportSchemaVersion !== '1.2.0') throw new Error('API version metadata failed');
+  if (versionInfo.version !== '1.3.1' || versionInfo.sdkVersion !== '1.2.0' || versionInfo.reportSchemaVersion !== '1.2.0') throw new Error('API version metadata failed');
   const duplicateAuth = await rawHttp(`GET /api/v1/version HTTP/1.1\r\nHost: 127.0.0.1:3201\r\nAuthorization: Bearer ${token}\r\nAuthorization: Bearer ${token}\r\nConnection: close\r\n\r\n`);
   if (!duplicateAuth.startsWith('HTTP/1.1 401')) throw new Error('Duplicate Authorization headers were not rejected');
   const ambiguousFraming = await rawHttp('POST /api/v1/scan/package HTTP/1.1\r\nHost: 127.0.0.1:3201\r\nContent-Type: application/json\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n');

@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { fstatSync } from 'node:fs';
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { ServerRequest, ServerNotification } from '@modelcontextprotocol/sdk/types.js';
 import { createSentinel } from '../sdk/index.js';
@@ -30,7 +31,7 @@ function resultTool(value: unknown): { content: [{ type: 'text'; text: string }]
 
 export function createMcpServer(options: McpServerOptions): { readonly server: McpServer; close(): Promise<void> } {
   if (options === null || typeof options !== 'object' || Object.getPrototypeOf(options) !== Object.prototype ||
-      Reflect.ownKeys(options).some((key) => key !== 'workspaceRoot' && key !== 'allowedTools' && key !== 'executionDeadlineMs')) throw new Error('Invalid MCP server configuration');
+      Reflect.ownKeys(options).some((key) => key !== 'workspaceRoot' && key !== 'allowedTools' && key !== 'executionDeadlineMs' && key !== 'lockFd' && key !== 'lockOwnership')) throw new Error('Invalid MCP server configuration');
   const descriptors = Object.getOwnPropertyDescriptors(options);
   if (Reflect.ownKeys(descriptors).some((key) => typeof key !== 'string' || !('value' in descriptors[key]!))) throw new Error('Invalid MCP server configuration');
   const workspaceRoot = validateWorkspaceRoot(options.workspaceRoot);
@@ -44,8 +45,15 @@ export function createMcpServer(options: McpServerOptions): { readonly server: M
   }
   const deadline = options.executionDeadlineMs ?? DEFAULT_DEADLINE_MS;
   if (!Number.isSafeInteger(deadline) || deadline < 1 || deadline > MAX_DEADLINE_MS) throw new Error('Invalid MCP deadline');
+  const lockFd = options.lockFd;
+  if (lockFd !== undefined) {
+    if (process.platform !== 'darwin' || options.lockOwnership !== 'supervisor-darwin-flock-exclusive-v1') throw new Error('Invalid inherited lock ownership contract');
+    if (!Number.isSafeInteger(lockFd) || lockFd < 3) throw new Error('Invalid inherited lock descriptor');
+    try { if (!fstatSync(lockFd).isFile()) throw new Error(); }
+    catch { throw new Error('Invalid inherited lock descriptor'); }
+  } else if (options.lockOwnership !== undefined) throw new Error('Invalid inherited lock ownership contract');
   const sdk = createSentinel({ workspaceRoot });
-  const workers = new WorkerManager(workspaceRoot, deadline);
+  const workers = new WorkerManager(workspaceRoot, deadline, undefined, lockFd);
   const server = new McpServer({ name: 'npm-sentinel', version: sdk.getVersion() }, { maxToolInputElements: 20_000 });
   for (const name of MCP_TOOL_NAMES) {
     if (!allowed.has(name)) continue;

@@ -32,7 +32,7 @@ describe('REST API v1 request security', () => {
     expect((await app.inject({ method: 'GET', url: '/api/v1/version', headers: { ...headers, authorization: `Bearer ${token}, Bearer ${token}` } })).statusCode).toBe(401);
     const version = await app.inject({ method: 'GET', url: '/api/v1/version', headers });
     expect(version.statusCode).toBe(200);
-    expect(version.json()).toMatchObject({ version: '1.3.0', sdkVersion: '1.2.0', reportSchemaVersion: '1.2.0' });
+    expect(version.json()).toMatchObject({ version: '1.3.1', sdkVersion: '1.2.0', reportSchemaVersion: '1.2.0' });
     expect(version.body).not.toContain(token);
     expect((await app.inject({ method: 'GET', url: '/api/v1/version?token=not-used', headers: { host: '127.0.0.1:3201' } })).statusCode).toBe(401);
     expect((await app.inject({ method: 'GET', url: '/api/v1/version', headers: { ...headers, authorization: `Bearer ${'b'.repeat(43)}` } })).statusCode).toBe(401);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1
+
+- Hardened MCP worker shutdown to wait for confirmed worker termination and added optional trusted Darwin `flock` descriptor inheritance to analysis workers.
+- Documented the external supervisor ownership contract and verified parent/worker lock retention and final descriptor release with synthetic Darwin lifecycle probes.
+- Preserved the Public SDK, report-tool, MCP tool, and canonical report schema 1.2.0 contracts; updated package and REST API release metadata to 1.3.1.
+
 ## 1.3.0
 
 - Added an authenticated, local-only REST API on `127.0.0.1:3201` with strict request parsing, fixed workspace and operation allowlist, rate/resource limits, and compiled child workers backed by the Public SDK.

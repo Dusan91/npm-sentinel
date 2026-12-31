@@ -14,7 +14,7 @@ export const API_DEFAULTS = Object.freeze({ host: '127.0.0.1', port: 3201, worke
   scanBodyBytes: 1_048_576, reportBodyBytes: 17_825_792, compareBodyBytes: 35_651_584, responseBytes: MAX_OUTGOING_RESPONSE_BYTES,
   maxConnections: 64, maxHeaderBytes: 16_384, aggregateRequestBytes: 41_943_040, aggregateResponseBytes: 33_554_432,
   defaultDeadlineMs: DEFAULT_DEADLINE_MS, maximumDeadlineMs: MAX_DEADLINE_MS, workerOldSpaceMiB: WORKER_OLD_SPACE_MB });
-export const API_VERSION = '1.3.0';
+export const API_VERSION = '1.3.1';
 
 export interface ApiServerOptions {
   readonly workspaceRoot: string;

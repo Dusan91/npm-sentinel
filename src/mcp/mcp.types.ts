@@ -10,6 +10,10 @@ export interface McpServerOptions {
   readonly workspaceRoot: string;
   readonly allowedTools: readonly McpToolName[];
   readonly executionDeadlineMs?: number;
+  /** Trusted supervisor-inherited, already-locked regular-file descriptor. Presence alone does not prove ownership. */
+  readonly lockFd?: number;
+  /** Required supervisor assertion; the application cannot query flock ownership through Node's core APIs. */
+  readonly lockOwnership?: 'supervisor-darwin-flock-exclusive-v1';
 }
 export const DEFAULT_WORKER_LIMIT = 2;
 export const MAX_WORKER_LIMIT = 2;

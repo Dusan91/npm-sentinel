@@ -154,6 +154,12 @@ try {
     const unauthorized = await limited.client.callTool({ name: 'sentinel_scan_package', arguments: { path: 'package.json' } });
     assert.equal(unauthorized.isError, true);
   } finally { await limited.client.close(); await limited.transport.close(); }
+  const invalidLockDescriptor = spawnSync(process.execPath, [join(root, 'dist/mcp/cli.js'), '--workspace', workspace, '--allow-tools', 'sentinel_get_version'], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, NPM_SENTINEL_LOCK_FD: '99999999' },
+  });
+  assert.equal(invalidLockDescriptor.status, 2, 'closed inherited lock descriptors fail closed at startup');
+  assert.match(invalidLockDescriptor.stderr, /startup configuration invalid or server failed/);
+  assert.equal(invalidLockDescriptor.stderr.includes(workspace), false, 'descriptor validation does not disclose workspace paths');
   const timed = await connect(['sentinel_scan_package'], 1);
   try {
     const result = await timed.client.callTool({ name: 'sentinel_scan_package', arguments: { path: 'package.json' } });
