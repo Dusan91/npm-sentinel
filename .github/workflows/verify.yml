@@ -37,6 +37,8 @@ jobs:
         run: pnpm run test:fuzz
       - name: Build
         run: pnpm run build
+      - name: REST API unit and compiled HTTP tests
+        run: pnpm run test:api
       - name: SDK functional and security tests
         run: pnpm run test:sdk
       - name: Compiled MCP STDIO and worker integration

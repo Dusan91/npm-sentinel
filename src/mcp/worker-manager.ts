@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { MAX_OUTGOING_RESPONSE_BYTES, MAX_WORKER_LIMIT, WORKER_OLD_SPACE_MB, type WorkerRequest, type WorkerResponse } from './mcp.types.js';
+import { MAX_OUTGOING_RESPONSE_BYTES, MAX_WORKER_LIMIT, MAX_WORKER_REQUEST_BYTES, WORKER_OLD_SPACE_MB, type WorkerRequest, type WorkerResponse } from './mcp.types.js';
 
 export class WorkerManager {
   readonly #workspaceRoot: string;
@@ -21,6 +21,11 @@ export class WorkerManager {
     if (this.#closed) throw new Error('WORKER_CLOSED');
     if (signal.aborted) throw new Error('CANCELLED');
     if (this.#active.size >= MAX_WORKER_LIMIT) throw new Error('CAPACITY_EXCEEDED');
+    const request: WorkerRequest = { operation, workspaceRoot: this.#workspaceRoot, input };
+    let requestBytes: number;
+    try { requestBytes = Buffer.byteLength(JSON.stringify(request), 'utf8'); }
+    catch { throw new Error('INVALID_INPUT'); }
+    if (requestBytes > MAX_WORKER_REQUEST_BYTES) throw new Error('RESOURCE_LIMIT');
     const workerPath = fileURLToPath(new URL('./analysis-worker.js', import.meta.url));
     const child = this.#spawnWorker(process.execPath, [`--max-old-space-size=${WORKER_OLD_SPACE_MB}`, workerPath], {
       cwd: this.#workspaceRoot,
@@ -69,7 +74,6 @@ export class WorkerManager {
         else if (response?.ok === false) reject(new Error(response.code));
         else reject(new Error('WORKER_FAILURE'));
       });
-      const request: WorkerRequest = { operation, workspaceRoot: this.#workspaceRoot, input };
       child.send(request, (error) => { if (error) stop('WORKER_FAILURE'); });
     });
   }
@@ -88,14 +92,107 @@ export class WorkerManager {
   }
 }
 
+/**
+ * Node IPC delivers JSON-decoded data objects; this check also accepts direct in-process test inputs.
+ * Accessors are inspected through descriptors and never invoked. Reflection on an arbitrary Proxy can
+ * execute Proxy traps, which cannot be detected reliably; Proxy instances are outside the IPC data model.
+ */
 export function validateWorkerResponse(value: unknown): WorkerResponse {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('WORKER_PROTOCOL');
-  let bytes: number;
-  try { bytes = Buffer.byteLength(JSON.stringify(value), 'utf8'); }
-  catch { throw new Error('WORKER_PROTOCOL'); }
-  if (bytes > MAX_OUTGOING_RESPONSE_BYTES) throw new Error('RESPONSE_TOO_LARGE');
-  const candidate = value as Partial<WorkerResponse>;
-  if (candidate.ok === true && 'value' in candidate) return candidate as WorkerResponse;
-  if (candidate.ok === false && typeof candidate.code === 'string' && candidate.code.length <= 64) return candidate as WorkerResponse;
-  throw new Error('WORKER_PROTOCOL');
+  const budget = { bytes: 0, nodes: 0, seen: new WeakSet<object>() };
+  try {
+    if (value === null || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) throw new Error('WORKER_PROTOCOL');
+    const keys = Reflect.ownKeys(value);
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    const okDescriptor = descriptors.ok;
+    if (!okDescriptor || !('value' in okDescriptor) || okDescriptor.enumerable !== true) throw new Error('WORKER_PROTOCOL');
+    const discriminator: unknown = okDescriptor.value;
+    const expected = discriminator === true ? ['ok', 'value'] : discriminator === false ? ['ok', 'code'] : undefined;
+    if (!expected || keys.length !== expected.length || keys.some((key) => typeof key !== 'string' || !expected.includes(key))) throw new Error('WORKER_PROTOCOL');
+    for (const key of expected) {
+      const descriptor = descriptors[key];
+      if (!descriptor || !('value' in descriptor) || descriptor.enumerable !== true) throw new Error('WORKER_PROTOCOL');
+    }
+    if (discriminator === true) {
+      addBytes(budget, 1); // opening object brace
+      addStringBytes(budget, 'ok'); addBytes(budget, 1); addJsonValueBytes(budget, true, 1);
+      addBytes(budget, 1); addStringBytes(budget, 'value'); addBytes(budget, 1);
+      addJsonValueBytes(budget, descriptors.value!.value, 1);
+      addBytes(budget, 1); // closing object brace
+      return { ok: true, value: descriptors.value!.value };
+    }
+    const code = descriptors.code!.value;
+    if (typeof code !== 'string' || code.length > 64) throw new Error('WORKER_PROTOCOL');
+    addBytes(budget, 1); addStringBytes(budget, 'ok'); addBytes(budget, 1); addJsonValueBytes(budget, false, 1);
+    addBytes(budget, 1); addStringBytes(budget, 'code'); addBytes(budget, 1); addStringBytes(budget, code); addBytes(budget, 1);
+    return { ok: false, code };
+  } catch (error) {
+    if (error instanceof Error && error.message === 'RESPONSE_TOO_LARGE') throw error;
+    throw new Error('WORKER_PROTOCOL');
+  }
+}
+
+const MAX_IPC_DEPTH = 64;
+const MAX_IPC_NODES = 500_000;
+
+interface ResponseBudget { bytes: number; nodes: number; seen: WeakSet<object>; }
+
+function addBytes(budget: ResponseBudget, count: number): void {
+  budget.bytes += count;
+  if (budget.bytes > MAX_OUTGOING_RESPONSE_BYTES) throw new Error('RESPONSE_TOO_LARGE');
+}
+
+function addStringBytes(budget: ResponseBudget, value: string): void {
+  addBytes(budget, 2); // JSON string quotes
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (unit === 0x22 || unit === 0x5c || unit === 0x08 || unit === 0x09 || unit === 0x0a || unit === 0x0c || unit === 0x0d) addBytes(budget, 2);
+    else if (unit < 0x20) addBytes(budget, 6);
+    else if (unit >= 0xd800 && unit <= 0xdbff) {
+      const low = value.charCodeAt(index + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) { addBytes(budget, 4); index += 1; }
+      else addBytes(budget, 6);
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) addBytes(budget, 6);
+    else if (unit <= 0x7f) addBytes(budget, 1);
+    else if (unit <= 0x7ff) addBytes(budget, 2);
+    else addBytes(budget, 3);
+  }
+}
+
+function addJsonValueBytes(budget: ResponseBudget, value: unknown, depth: number): void {
+  budget.nodes += 1;
+  if (budget.nodes > MAX_IPC_NODES || depth > MAX_IPC_DEPTH) throw new Error('WORKER_PROTOCOL');
+  if (value === null) { addBytes(budget, 4); return; }
+  if (typeof value === 'boolean') { addBytes(budget, value ? 4 : 5); return; }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('WORKER_PROTOCOL');
+    addBytes(budget, Buffer.byteLength(JSON.stringify(value), 'utf8')); return;
+  }
+  if (typeof value === 'string') { addStringBytes(budget, value); return; }
+  if (typeof value !== 'object') throw new Error('WORKER_PROTOCOL');
+  if (budget.seen.has(value)) throw new Error('WORKER_PROTOCOL');
+  budget.seen.add(value);
+  const keys = Reflect.ownKeys(value);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype || keys.some((key) => typeof key === 'symbol' || (key !== 'length' && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length))) || keys.length !== value.length + 1) throw new Error('WORKER_PROTOCOL');
+    addBytes(budget, 1);
+    for (let index = 0; index < value.length; index += 1) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor || !('value' in descriptor) || descriptor.enumerable !== true) throw new Error('WORKER_PROTOCOL');
+      if (index > 0) addBytes(budget, 1);
+      addJsonValueBytes(budget, descriptor.value, depth + 1);
+    }
+    addBytes(budget, 1); return;
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype || keys.some((key) => typeof key !== 'string')) throw new Error('WORKER_PROTOCOL');
+  addBytes(budget, 1);
+  let first = true;
+  for (const key of keys as string[]) {
+    const descriptor = descriptors[key];
+    if (!descriptor || !('value' in descriptor) || descriptor.enumerable !== true) throw new Error('WORKER_PROTOCOL');
+    if (!first) addBytes(budget, 1);
+    first = false;
+    addStringBytes(budget, key); addBytes(budget, 1); addJsonValueBytes(budget, descriptor.value, depth + 1);
+  }
+  addBytes(budget, 1);
 }

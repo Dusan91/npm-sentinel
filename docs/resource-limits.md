@@ -24,6 +24,24 @@ Limits are enforced in the owning code. Byte limits are bytes; text/identity lim
 | Reporting | import/model 16,777,216; base findings 50,000; threats 10,000; refs 100,000; text 1,048,576; identity 4,096; redaction work 8,000,000; fingerprint material 16,384; comparison work 500,000; output 16,777,216 | bytes/code units/items/operations | Validation, rendering and writing reject excess |
 | Public SDK | concurrent operations 1–16 (default 4); queue length 0 | active operations | Reserves a slot before native AbortSignal state checks; rejects immediately with `CAPACITY_EXCEEDED`; active operation slots release in `finally`. This is per instance only; host integrations need process-wide and tenant-wide limits. Per-analysis limits remain those of the underlying readers and engines. |
 
+## REST API service limits (v1.3.0)
+
+| Owner | Limit | Unit | Enforcement / failure |
+| --- | --- | --- | --- |
+| REST listener | `127.0.0.1:3201` only; 64 connections; 100 requests per socket | sockets/requests | Non-loopback startup configuration and unexpected Host values are rejected; no proxy trust |
+| REST HTTP parser | 16,384 header bytes; 64 headers; 30,000 ms request timeout; 10,000 ms connection timeout; 5,000 ms keep-alive timeout | bytes/count/ms | Node HTTP server and Fastify limits; unsupported content encoding and media type rejected |
+| REST scan request | 1,048,576 | bytes | Includes JSON encoding; larger bodies return `RESOURCE_LIMIT` |
+| REST report generation request | 17,825,792 | bytes | Bounded JSON body around existing 16 MiB report model limits |
+| REST report comparison request | 35,651,584 | bytes | Bounded JSON body for two imported reports plus encoding overhead |
+| REST aggregate requests | 41,943,040 | in-flight bytes | Requires a bounded Content-Length and reserves before body parsing; excess rejected with `RESOURCE_BUDGET_EXCEEDED` |
+| REST worker service | 2 active workers; queue 0; default deadline 30,000; max deadline 120,000; V8 old-space 256 | workers/ms/MiB | Reuses MCP fixed compiled worker manager; capacity rejects immediately; disconnect/deadline terminates worker |
+| Worker IPC request | 39,845,888 | bytes | Worker manager measures serialized request before spawning or sending; larger messages are rejected |
+| Worker IPC response validation | nesting depth 64; data nodes 500,000; serialized response 16,777,216 | levels/nodes/bytes | Rejects accessors, symbols, unsupported prototypes, cycles/shared references, malformed top-level shapes and over-budget JSON without invoking accessors |
+| REST response | 16,777,216 per serialized response; 33,554,432 aggregate outstanding response bytes | bytes | Checked before HTTP response; aggregate reservation released on finish or socket close |
+| REST authentication/rate | One 32–96 random-byte base64url token; 60 requests/minute default; 2,048 limiter entries maximum | token bytes/requests/entries | Bearer-only, bounded and timing-safe digest comparison; rate state is in-memory and per API process |
+
+The HTTP service checks exact request and response serialization sizes. Its report generation body ceiling is slightly above one report model limit; comparison permits two such models. Existing report validation still enforces canonical schema and work limits. A response can still consume more RSS than its serialized size, and two Node children plus the parent can exceed the configured V8 old-space total because V8 old-space is not an OS memory limit.
+
 Exact-boundary status is not uniform. Exact/+1 checks cover imported JSON bytes, cumulative report redaction work, fingerprint identity material, canonical model UTF-8 bytes, serialized JSON output, and HTML/Markdown projected-expansion guards. A direct threat correlator test finds and exercises the exact combined-output-text threshold. The canonical model byte guard was tested with three-byte UTF-8 text split across bounded fields; this reaches 16 MiB before the 8-million-code-unit redaction ceiling. The final HTML/Markdown/SARIF byte ceiling is not separately reached through a renderer: conservative preflight guards reject projected output first, and full rendered expansion across all model shapes remains unverified. SARIF's shared JSON serializer has exact/+1 byte tests. Reporting comparison work is unreachable through canonical model caps (at most 120,000 finding entries across two reports), while its guard remains defense in depth. Threat correlation's 500,000-operation ceiling is reachable in principle but has no dedicated exact/+1 operation-count fixture; the 10,000 threat count and combined output-text bounds are exercised. Risk finding, text, and correlation-work boundaries have exact/+1 tests; risk explanation limits are enforced but not independently driven to both exact boundaries.
 
 ## Boundary evidence

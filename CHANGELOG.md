@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Added an authenticated, local-only REST API on `127.0.0.1:3201` with strict request parsing, fixed workspace and operation allowlist, rate/resource limits, and compiled child workers backed by the Public SDK.
+- Added eight analysis/report operations plus authenticated version/capabilities endpoints while preserving canonical report schema 1.2.0 and all existing CLI, SDK, and MCP contracts.
+- Added REST security documentation, resource budgets, compiled HTTP checks, package inspection and CI verification.
+- Added exact runtime dependency `fastify` 5.12.10; lifecycle scripts were disabled during installation.
+
 ## 1.2.0
 
 - Added an optional local MCP 2025-11-25 STDIO server with ten strictly validated tools, a startup workspace and tool allowlist, fixed child-process workers, bounded capacity, deadlines and output limits.

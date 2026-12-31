@@ -33,8 +33,64 @@ describe('MCP worker response and lifecycle controls', () => {
   it('rejects malformed and oversized IPC responses before forwarding', () => {
     expect(() => validateWorkerResponse(null)).toThrow('WORKER_PROTOCOL');
     expect(() => validateWorkerResponse({ ok: 'yes', value: {} })).toThrow('WORKER_PROTOCOL');
+    expect(() => validateWorkerResponse({ ok: true })).toThrow('WORKER_PROTOCOL');
+    expect(() => validateWorkerResponse({ ok: false })).toThrow('WORKER_PROTOCOL');
+    expect(() => validateWorkerResponse({ ok: true, value: {}, code: 'extra' })).toThrow('WORKER_PROTOCOL');
+    expect(() => validateWorkerResponse({ ok: false, code: 'ACCESS_DENIED', value: 'extra' })).toThrow('WORKER_PROTOCOL');
     expect(validateWorkerResponse({ ok: false, code: 'ACCESS_DENIED' })).toEqual({ ok: false, code: 'ACCESS_DENIED' });
+    const specialText = 'quote:" slash:\\ control:\u0001 unicode:ø emoji:😀 lone:\ud800';
+    const specialWireBytes = Buffer.byteLength(JSON.stringify({ ok: true, value: specialText }), 'utf8');
+    const atLimit = `${specialText}${'x'.repeat(MAX_OUTGOING_RESPONSE_BYTES - specialWireBytes)}`;
+    const exactResponse = validateWorkerResponse({ ok: true, value: atLimit });
+    expect(exactResponse.ok === true ? exactResponse.value : undefined).toBe(atLimit);
+    expect(() => validateWorkerResponse({ ok: true, value: `${atLimit}x` })).toThrow('RESPONSE_TOO_LARGE');
     expect(() => validateWorkerResponse({ ok: true, value: 'x'.repeat(MAX_OUTGOING_RESPONSE_BYTES + 1) })).toThrow('RESPONSE_TOO_LARGE');
+    expect(validateWorkerResponse({ ok: true, value: 'quote:" control:\u0001 unicode:ø emoji:😀 lone:\ud800' })).toEqual({ ok: true, value: 'quote:" control:\u0001 unicode:ø emoji:😀 lone:\ud800' });
+  });
+
+  it('rejects unexpected worker IPC properties on both response variants', () => {
+    expect(() => validateWorkerResponse({ ok: true, value: 'safe result', unexpected: 'not part of WorkerResponse' })).toThrow('WORKER_PROTOCOL');
+    expect(() => validateWorkerResponse({ ok: false, code: 'ACCESS_DENIED', unexpected: 'not part of WorkerResponse' })).toThrow('WORKER_PROTOCOL');
+  });
+
+  it('rejects accessors without invoking them, including nested accessors', () => {
+    let calls = 0;
+    const top: Record<string, unknown> = { ok: true };
+    Object.defineProperty(top, 'value', { enumerable: true, get: () => { calls += 1; return 'secret'; } });
+    expect(() => validateWorkerResponse(top)).toThrow('WORKER_PROTOCOL');
+    const nested = {};
+    Object.defineProperty(nested, 'secret', { enumerable: true, get: () => { calls += 1; return 'secret'; } });
+    expect(() => validateWorkerResponse({ ok: true, value: nested })).toThrow('WORKER_PROTOCOL');
+    expect(calls).toBe(0);
+  });
+
+  it('rejects symbol keys, inherited required fields and unsupported prototypes', () => {
+    const symbolKey = Symbol('extra');
+    const withSymbol = { ok: true, value: 'result', [symbolKey]: 'extra' };
+    expect(() => validateWorkerResponse(withSymbol)).toThrow('WORKER_PROTOCOL');
+    const nestedSymbol = { [symbolKey]: 'extra' };
+    expect(() => validateWorkerResponse({ ok: true, value: nestedSymbol })).toThrow('WORKER_PROTOCOL');
+    const inherited = Object.create({ value: 'inherited' }) as Record<string, unknown>;
+    Object.defineProperty(inherited, 'ok', { value: true, enumerable: true });
+    expect(() => validateWorkerResponse(inherited)).toThrow('WORKER_PROTOCOL');
+    expect(() => validateWorkerResponse(Object.assign(Object.create(null) as object, { ok: true, value: 'result' }))).toThrow('WORKER_PROTOCOL');
+    expect(() => validateWorkerResponse(Object.assign(new Date() as object, { ok: true, value: 'result' }))).toThrow('WORKER_PROTOCOL');
+  });
+
+  it('rejects duplicate IPC messages and releases worker capacity', async () => {
+    const first = new SyntheticChild(); const second = new SyntheticChild(); let index = 0;
+    const manager = new WorkerManager('/tmp', 1_000, (() => [first, second][index++]!) as unknown as typeof spawn);
+    const pending = manager.run('scan_package', { path: 'a.json' }, new AbortController().signal);
+    first.respond({ ok: true, value: { analysisMode: 'package' } });
+    first.respond({ ok: true, value: { analysisMode: 'package' } });
+    const rejected = expect(pending).rejects.toThrow('WORKER_PROTOCOL');
+    first.finish(null, 'SIGTERM');
+    await rejected;
+    expect(manager.activeCount).toBe(0);
+    const recovered = manager.run('scan_package', { path: 'b.json' }, new AbortController().signal);
+    second.respond({ ok: true, value: { analysisMode: 'package' } }); second.finish(0);
+    await expect(recovered).resolves.toEqual({ analysisMode: 'package' });
+    await manager.close();
   });
 
   it('releases worker capacity after a controlled process startup failure', async () => {

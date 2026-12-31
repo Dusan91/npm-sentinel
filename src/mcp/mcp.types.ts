@@ -16,6 +16,7 @@ export const MAX_WORKER_LIMIT = 2;
 export const DEFAULT_DEADLINE_MS = 30_000;
 export const MAX_DEADLINE_MS = 120_000;
 export const MAX_INCOMING_MESSAGE_BYTES = 1_048_576;
+export const MAX_WORKER_REQUEST_BYTES = 39_845_888;
 export const MAX_OUTGOING_RESPONSE_BYTES = 16_777_216;
 export const WORKER_OLD_SPACE_MB = 256;
 

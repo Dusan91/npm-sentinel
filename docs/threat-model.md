@@ -2,7 +2,7 @@
 
 ## Architecture and assets
 
-NPM Sentinel has local readers, parsers and static analyzers for package manifests, lockfiles, lifecycle command text, JavaScript, integrity metadata, threat context, and reports. The Public TypeScript SDK adds a host-selected workspace boundary and bounded per-instance concurrency. The v1.2.0 local MCP server adds startup tool authorization and fixed child workers. Important assets are the user’s source files, package metadata, identities and policy claims, report output, and local credentials that must not be collected or exposed.
+NPM Sentinel has local readers, parsers and static analyzers for package manifests, lockfiles, lifecycle command text, JavaScript, integrity metadata, threat context, and reports. The Public TypeScript SDK adds a host-selected workspace boundary and bounded per-instance concurrency. The local MCP and REST services add startup operation authorization and fixed child workers. REST also adds a loopback-only listener, bearer authentication, Host/Origin validation, duplicate-aware JSON parsing, strict request schemas, bounded rate and aggregate bytes, and sanitized HTTP errors. Important assets are the user’s source files, package metadata, identities and policy claims, report output, and local credentials that must not be collected or exposed.
 
 ## Trust boundaries and attacker assumptions
 
@@ -16,7 +16,7 @@ Inputs may be malformed, oversized, adversarially structured, contain terminal c
 | Tampering | Bounded parsing, input validation, SRI comparison, report validation, exclusive output creation | Concurrent filesystem changes and report authenticity are not proven |
 | Repudiation | Deterministic findings, scope metadata, report identities | Reports are unsigned and can be fabricated or modified |
 | Information disclosure | Heuristic redaction, path minimization, terminal sanitization | Unknown secret forms may remain; redaction is not guaranteed |
-| Denial of service | Per-engine byte, count, work, depth and output limits; per-instance operation slots reserved before native cancellation checks | No process-wide or tenant-wide concurrency cap, hard deadline or process isolation; not every boundary is independently benchmarked on all supported systems |
+| Denial of service | Per-engine byte, count, work, depth and output limits; two REST/MCP workers with no queue; HTTP request/response and aggregate byte limits; rate, connection and timeout limits; worker termination on deadline/disconnect | Child process limits are not OS resource controls; V8 old-space is not an RSS cap; timing and cleanup are not hard real-time; not every boundary is independently benchmarked |
 | Elevation of privilege | No analyzed-code execution, no lifecycle execution, no install/network/extract behavior | This does not make the host OS or Node runtime a sandbox |
 
 ## Scope and limitations
@@ -24,6 +24,12 @@ Inputs may be malformed, oversized, adversarially structured, contain terminal c
 No complete semver or npm peer/workspace/link resolution is claimed. Registry policies and trusted identities are explicit caller configuration. Threat correlations are heuristics, not proof of an attack. Integrity matches show byte agreement against supplied metadata only. Report fingerprints aid identity and comparison but are guessable for low-entropy inputs and do not authenticate reports. Filesystem checks have check-to-open races and hard-link, mount and platform limitations. No automatic file discovery occurs.
 
 Out of scope: runtime malware behavior, publisher identity verification, registry compromise, all possible npm resolver behavior, arbitrary hostile Proxy objects, and full filesystem sandboxing.
+
+## REST-specific limits
+
+REST accepts one operator token per process from `NPM_SENTINEL_API_TOKEN`; tokens are not accepted in URLs or arguments and are compared using fixed-size timing-safe digests. Every endpoint except minimal health requires authentication. Authentication does not distinguish local users. The process rejects all Origin headers and accepts only its exact loopback Host value. It does not trust forwarding headers, enable CORS, terminate TLS, support remote deployment, or isolate tenants.
+
+Request and response caps, rate and connection controls, duplicate JSON key handling, and report size encoding budgets are listed in [REST API documentation](rest-api.md) and [resource limits](resource-limits.md). Report content may still include misleading or prompt-injection evidence; callers must treat it as untrusted data. A same-user process can access the same files and can use the local bearer token if it obtains it.
 # MCP integration boundary
 
 The local MCP server binds one trusted workspace and one startup tool allowlist per process. Tool arguments cannot set workspace, executable, environment, or worker configuration. Analysis runs in fixed child Node.js workers with a minimal empty environment and bounded request, response, worker-count, deadline, and V8 old-space settings. Child processes are not an OS sandbox; same-user filesystem permissions, hard links, mounts, residual path races, and host access remain relevant. STDIO does not authenticate separate users or agents sharing its transport.

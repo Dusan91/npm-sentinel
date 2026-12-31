@@ -14,7 +14,7 @@ The aggregate outstanding serialized JSON-RPC output budget is 16 MiB, including
 
 ## Runtime and dependency notes
 
-The project declares Node.js 20 or later. The existing installed tree passed verification on Node.js 20.20.2 and 22.23.1. An isolated offline strict-engine install failed on Node 20 because the SDK dependency graph resolves `@hono/node-server@2.2.0`, which declares Node `>=22.12.0`. The HTTP implementation is not imported by this STDIO server path, but a fresh strict-engine install of the complete dependency tree is therefore not verified on Node 20. An offline strict-engine install on Node 22 could not complete because the SDK tarball was not present in the local pnpm store. No engine override or dependency version change is applied.
+The v1.3.0 package declares Node.js 22.12 or later. The v1.2.0 CLI/SDK/MCP baseline passed on Node.js 20.20.2 and 22.23.1 with the existing installed tree. A clean strict-engine install on Node 20 was already incompatible with the SDK graph's `@hono/node-server@2.2.0` engine declaration; the v1.3.0 REST dependency graph also includes packages declaring Node 22. A fresh clean install is checked separately from runtime verification.
 
 Exact dependency versions and integrity values are in the lockfile and the SBOM. Registry provenance metadata was available during dependency review, but this project does not claim a cryptographic provenance verification result. No fresh advisory assessment is implied by the local verification workflow.
 
